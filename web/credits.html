@@ -354,6 +354,8 @@ async function run() {
   $("fadeout").style.transition = `opacity ${fade}s linear`;
   $("fadeout").style.opacity = 1;
   stopMusic(s, fade);
+  await sleep(fade * 1000 + 200);
+  slide.move(0); // screen is black now, so put the main screen back where it started
   document.title = "done";
 }
 
