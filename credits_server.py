@@ -170,8 +170,32 @@ def spotify_play(uri, start_ms):
 
     Spotify often ignores position_ms when a new track starts, so after
     starting we watch the player and seek to the needle drop ourselves.
+    While that happens the volume is muted, then faded back in, so viewers
+    never hear the intro.
     """
     start_ms = int(max(0, start_ms))
+    volume = None
+    if start_ms >= 1500:
+        try:
+            _, st = spotify("GET", "/me/player")
+            volume = ((st or {}).get("device") or {}).get("volume_percent")
+            if volume:
+                spotify("PUT", "/me/player/volume?volume_percent=0")
+        except SpotifyError:
+            volume = None  # some devices don't allow volume control; just skip the mute
+    try:
+        _play_and_seek(uri, start_ms)
+    finally:
+        if volume:
+            for v in (20, 40, 60, 80, 100):
+                try:
+                    spotify("PUT", f"/me/player/volume?volume_percent={round(volume * v / 100)}")
+                except SpotifyError:
+                    break
+                time.sleep(0.15)
+
+
+def _play_and_seek(uri, start_ms):
     body = {"uris": [uri], "position_ms": start_ms}
     device_q = ""
     try:

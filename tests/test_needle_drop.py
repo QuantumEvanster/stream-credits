@@ -14,6 +14,7 @@ class FakeSpotify:
     """Starts every new track at 0:00 (the bug) and only moves on an explicit seek."""
     def __init__(self, polls_before_loaded=2):
         self.progress, self.loaded_after, self.calls = 0, polls_before_loaded, []
+        self.volume, self.volume_at_seek = 70, None
 
     def __call__(self, method, path, data=None):
         self.calls.append((method, path))
@@ -21,10 +22,13 @@ class FakeSpotify:
             self.progress = 0
         elif path.startswith("/me/player/seek"):
             self.progress = int(path.split("position_ms=")[1].split("&")[0])
+            self.volume_at_seek = self.volume
+        elif path.startswith("/me/player/volume"):
+            self.volume = int(path.split("volume_percent=")[1].split("&")[0])
         elif path == "/me/player":
             self.loaded_after -= 1
             item = {"uri": URI} if self.loaded_after < 0 else {"uri": "spotify:track:old"}
-            return 200, {"item": item, "progress_ms": self.progress}
+            return 200, {"item": item, "progress_ms": self.progress, "device": {"volume_percent": self.volume}}
         return 204, {}
 
 
@@ -44,6 +48,24 @@ class NeedleDropTest(unittest.TestCase):
         first_seek = next(i for i, c in enumerate(fake.calls) if "seek" in c[1])
         polls_before = sum(1 for c in fake.calls[:first_seek] if c[1] == "/me/player")
         self.assertGreaterEqual(polls_before, 4)  # never seeks the old track
+
+    def test_muted_during_seek_then_volume_restored(self):
+        fake = self.run_play(106500, FakeSpotify())
+        self.assertEqual(fake.volume_at_seek, 0)   # viewers don't hear the intro
+        self.assertEqual(fake.volume, 70)          # back to where the user had it
+
+    def test_volume_restored_even_if_play_fails(self):
+        fake = FakeSpotify()
+        real = fake.__call__
+
+        def failing(method, path, data=None):
+            if path.startswith("/me/player/play"):
+                raise cs.SpotifyError(500, "boom")
+            return real(method, path, data)
+        with mock.patch.object(cs, "spotify", failing), mock.patch.object(cs.time, "sleep"):
+            with self.assertRaises(cs.SpotifyError):
+                cs.spotify_play(URI, 106500)
+        self.assertEqual(fake.volume, 70)
 
     def test_no_seek_near_start(self):
         fake = self.run_play(500, FakeSpotify())

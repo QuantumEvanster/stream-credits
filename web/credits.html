@@ -246,10 +246,12 @@ async function startMusic(s) {
     if (!s.file) return showErr("No music file picked");
     const a = $("audio");
     a.src = "/music/" + encodeURIComponent(s.file);
-    a.volume = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
+    const target = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
+    a.volume = 0;
     await new Promise(r => { a.oncanplay = r; a.onerror = r; setTimeout(r, 4000); });
     a.currentTime = Number(s.startSeconds) || 0;
-    try { await a.play(); } catch (e) { showErr("Audio blocked: " + e.message); }
+    try { await a.play(); } catch (e) { return showErr("Audio blocked: " + e.message); }
+    for (let i = 1; i <= 10; i++) { a.volume = target * i / 10; await sleep(80); } // short fade in
     return;
   }
   try {
