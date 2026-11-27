@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stream Credits</title>
+<style>
+  :root { --bg:#0f0818; --card:#1a1027; --line:#33204a; --text:#efe8f7; --dim:#a493b8; --acc:#b388ff; --warn:#ffb454; --bad:#ff6b6b; }
+  body { background: radial-gradient(80vw 60vh at 10% 0%, #2a1145 0%, transparent 60%), var(--bg); min-height:100vh; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0 auto 0 0; }
+  main { display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap:14px; padding:14px; max-width:1400px; }
+  section { background:var(--card); box-shadow:0 10px 30px rgba(0,0,0,.25); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  h2 { font-size:14px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  label { display:block; font-size:12px; color:var(--dim); margin:8px 0 3px; }
+  input, select, textarea { width:100%; background:#0c0613; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; }
+  textarea { font-family: Consolas, monospace; font-size:13px; min-height:300px; resize:vertical; }
+  button { background:#2a1b40; color:var(--text); border:1px solid #47306a; border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover { background:#3a2558; }
+  button.primary { background:linear-gradient(180deg,#c49bff,#9a5cff); color:#160626; border-color:var(--acc); font-weight:600; }
+  button.big { font-size:15px; padding:9px 16px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:1; }
+  .row > button, .row > .pill { flex:0 0 auto; }
+  .pill { font-size:12px; padding:3px 9px; border-radius:99px; background:#2a2d36; color:var(--dim); }
+  .pill.ok { background:#2a1a45; color:var(--acc); } .pill.bad { background:#401c1c; color:var(--bad); }
+  .tracks { margin-top:8px; max-height:260px; overflow:auto; }
+  .track { display:flex; gap:10px; align-items:center; padding:6px; border-radius:6px; cursor:pointer; }
+  .track:hover { background:#2a1b40; }
+  .track img { width:40px; height:40px; border-radius:4px; object-fit:cover; background:#333; }
+  .track .meta { flex:1; min-width:0; } .track .meta div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub { color:var(--dim); font-size:12px; }
+  .picked { border:1px solid var(--acc); background:#22143a; }
+  input[type=range] { padding:0; accent-color: var(--acc); }
+  .time { font-family:Consolas, monospace; font-size:18px; min-width:70px; text-align:center; flex:0 0 auto !important; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { font-size:12px; padding:3px 8px; border-radius:5px; background:#2a1b40; cursor:pointer; }
+  .chip:hover { background:#323645; }
+  .preview { position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; overflow:hidden; margin-top:10px; }
+  .preview.tall { aspect-ratio:16/11; }
+  .preview iframe { position:absolute; inset:0; width:1920px; height:1080px; border:0; transform-origin:0 0; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  .msg { font-size:12px; margin-top:6px; min-height:16px; }
+  .msg.bad { color:var(--bad); } .msg.ok { color:var(--acc); }
+  details summary { cursor:pointer; color:var(--dim); font-size:12px; margin-top:8px; }
+  code { background:#0d0e11; padding:1px 5px; border-radius:4px; }
+  .span2 { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Stream Credits</h1>
+  <span id="spotPill" class="pill">Spotify: ?</span>
+  <span id="obsPill" class="pill">OBS: ?</span>
+  <button class="primary big" id="rollBtn" title="Switches OBS to your Outro scene">▶ Roll credits</button>
+</header>
+
+<main>
+  <!-- MUSIC -->
+  <section>
+    <h2>1 · Music</h2>
+    <div class="row">
+      <select id="musicMode">
+        <option value="spotify">Spotify (Premium)</option>
+        <option value="file">Music file from the music folder</option>
+        <option value="none">No music</option>
+      </select>
+    </div>
+
+    <div id="spotifyBox">
+      <div id="spotSetup">
+        <label>Spotify Client ID (see README, takes 2 minutes)</label>
+        <div class="row"><input id="clientId" placeholder="paste Client ID here"><button id="connectBtn" class="primary">Connect Spotify</button></div>
+        <div class="sub">Redirect URI to add in the Spotify dashboard: <code>http://127.0.0.1:8888/callback</code></div>
+      </div>
+      <div id="spotSearch" style="display:none">
+        <label>Search a song</label>
+        <div class="row"><input id="q" placeholder="song or artist, press Enter"><button id="searchBtn">Search</button></div>
+        <div class="tracks" id="tracks"></div>
+      </div>
+    </div>
+
+    <div id="fileBox" style="display:none">
+      <label>Song file (put .mp3 / .wav / .m4a files in the <code>music</code> folder)</label>
+      <div class="row"><select id="file"></select><button id="refreshFiles">↻</button></div>
+      <audio id="filePlayer" style="display:none"></audio>
+    </div>
+
+    <div id="pickedBox" style="display:none">
+      <label>Selected song</label>
+      <div class="track picked" id="picked"></div>
+      <label>Needle drop: where the song starts</label>
+      <div class="row">
+        <input type="range" id="startRange" min="0" max="300" step="0.5" value="0">
+        <input id="startText" class="time" value="0:00">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="testBtn">▶ Test from needle drop</button>
+        <button id="nudgeBack">−5s</button><button id="nudgeFwd">+5s</button>
+        <button id="pauseBtn">⏸ Stop</button>
+      </div>
+      <label><input type="checkbox" id="pauseAtEnd" style="width:auto"> Stop the music when the credits finish</label>
+      <div id="volRow" style="display:none"><label>Volume</label><input type="range" id="volume" min="0" max="100"></div>
+    </div>
+    <div class="msg" id="musicMsg"></div>
+  </section>
+
+  <!-- CREDITS TEXT -->
+  <section>
+    <h2>2 · Credits text</h2>
+    <textarea id="creditsText" spellcheck="false"></textarea>
+    <div class="sub">Your images (click to add to the section your cursor is in). Drop pictures in the <code>images</code> folder, then ↻.</div>
+    <div class="chips" id="imageChips"></div>
+    <details><summary>How the text works</summary>
+      <div class="sub" style="margin-top:6px">
+        <code>## Cast</code> starts a new section with a heading<br>
+        <code>---</code> starts a new section with no heading<br>
+        <code>images: me.jpg, friends.png</code> photos that ride down with that section (up to 9)<br>
+        <code>title: Evan: The Stream</code> final card that stops in the middle<br>
+        <code>subtitle: thanks for watching</code> small line under the title<br>
+        Any other line is a credit, like <code>Directed by: Evan</code>. Lines starting with <code>//</code> are ignored.<br>
+        The first section enters first (from the top), just like the clip.
+      </div>
+    </details>
+    <div class="row" style="margin-top:10px">
+      <button id="saveCredits" class="primary">Save text</button>
+      <button id="previewBtn">Preview below</button>
+      <button id="refreshImages">↻ Images</button>
+    </div>
+    <div class="msg" id="creditsMsg"></div>
+  </section>
+
+  <!-- PREVIEW -->
+  <section class="span2">
+    <h2>Preview (fake main screen, no music)</h2>
+    <div class="preview" id="previewBox"><iframe id="previewFrame"></iframe></div>
+  </section>
+
+  <!-- PHOTO LAYOUT -->
+  <section class="span2">
+    <h2>Photo layout</h2>
+    <div class="sub">Drag photos to move them. Scroll on a photo to resize, Shift+scroll to tilt, double-click to reset. Saves automatically. Scroll inside the box to reach other sections.</div>
+    <div class="row" style="margin-top:8px"><button id="layoutReload">&#8635; Reload editor</button><button id="layoutReset">Reset all photos</button><span></span></div>
+    <div class="preview" id="layoutBox"><iframe id="layoutFrame"></iframe></div>
+  </section>
+
+  <!-- OBS -->
+  <section>
+    <h2>3 · OBS</h2>
+    <div class="grid2">
+      <div><label>Outro scene name</label><input id="outroScene"></div>
+      <div><label>Source that slides down</label><input id="mainSource"></div>
+      <div><label>WebSocket port</label><input id="obsPort" type="number"></div>
+      <div><label>WebSocket password</label><input id="obsPassword" type="password"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="obsTest">Test OBS connection</button>
+      <button id="obsReset" title="Moves the main screen back to where it started">Put main screen back</button>
+    </div>
+    <details><summary>Moved your main screen in the Outro scene on purpose?</summary>
+      <div class="sub" style="margin-top:6px">Click <button id="forgetHome">Forget saved position</button>. The next roll remembers the new spot.</div>
+    </details>
+    <div class="msg" id="obsMsg"></div>
+  </section>
+
+  <!-- TIMING -->
+  <section>
+    <h2>4 · Look and timing</h2>
+    <div class="grid2">
+      <div><label>Credits speed (px per sec)</label><input id="speed" type="number" step="5"></div>
+      <div><label>Main screen slide (sec, 0 = match credits)</label><input id="slideSeconds" type="number" step="0.5"></div>
+      <div><label>Delay before start (sec)</label><input id="startDelay" type="number" step="0.1"></div>
+      <div><label>Title hold (sec)</label><input id="titleHoldSeconds" type="number" step="0.5"></div>
+      <div><label>Fade out (sec)</label><input id="fadeOutSeconds" type="number" step="0.5"></div>
+      <div><label>Text size (px at 1080p)</label><input id="fontSize" type="number" step="2"></div>
+      <div><label>Style</label><select id="theme"><option value="purple">Purple glow</option><option value="classic">Classic black</option></select></div>
+      <div><label>Accent color</label><input id="accent" type="color" style="height:36px;padding:2px"></div>
+    </div>
+    <div class="msg" id="timingMsg"></div>
+  </section>
+</main>
+
+<script src="/obs.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let S = {};               // settings
+let saveTimer = null;
+
+const fmt = (sec) => { sec = Math.max(0, sec || 0); const m = Math.floor(sec / 60), s = sec - m * 60; return m + ":" + (s < 10 ? "0" : "") + (Number.isInteger(s) ? s : s.toFixed(1)); };
+const parseTime = (t) => { t = String(t).trim(); if (t.includes(":")) { const [m, s] = t.split(":"); return (parseFloat(m) || 0) * 60 + (parseFloat(s) || 0); } return parseFloat(t) || 0; };
+const msg = (id, text, kind = "") => { const e = $(id); e.textContent = text; e.className = "msg " + kind; };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+let pending = {};
+function save(patch, msgId) {
+  Object.assign(S, patch); Object.assign(pending, patch);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const p = pending; pending = {};
+    try { S = await api("/api/settings", p); if (msgId) msg(msgId, "Saved", "ok"); render(); }
+    catch (e) { if (msgId) msg(msgId, e.message, "bad"); }
+  }, 350);
+}
+
+// ---------------- render
+function render() {
+  $("spotPill").textContent = S.spotifyConnected ? "Spotify: connected" : "Spotify: not connected";
+  $("spotPill").className = "pill " + (S.spotifyConnected ? "ok" : (S.musicMode === "spotify" ? "bad" : ""));
+  $("musicMode").value = S.musicMode;
+  $("spotifyBox").style.display = S.musicMode === "spotify" ? "" : "none";
+  $("fileBox").style.display = S.musicMode === "file" ? "" : "none";
+  $("spotSetup").style.display = S.spotifyConnected ? "none" : "";
+  $("spotSearch").style.display = S.spotifyConnected ? "" : "none";
+  if (document.activeElement !== $("clientId")) $("clientId").value = S.clientId || "";
+
+  const t = S.musicMode === "spotify" ? S.track : (S.musicMode === "file" && S.file ? { name: S.file, artists: "music folder", art: "" } : null);
+  $("pickedBox").style.display = t ? "" : "none";
+  $("volRow").style.display = S.musicMode === "file" ? "" : "none";
+  if (t) {
+    $("picked").innerHTML = `${t.art ? `<img src="${t.art}">` : `<img alt="">`}<div class="meta"><div></div><div class="sub"></div></div>`;
+    $("picked").querySelector(".meta div").textContent = t.name;
+    $("picked").querySelector(".sub").textContent = t.artists + (t.durationMs ? " · " + fmt(Math.round(t.durationMs / 1000)) : "");
+    const dur = S.musicMode === "spotify" ? (t.durationMs || 300000) / 1000 : ($("filePlayer").duration || 600);
+    $("startRange").max = Math.floor(dur);
+    $("startRange").value = S.startSeconds || 0;
+    if (document.activeElement !== $("startText")) $("startText").value = fmt(S.startSeconds || 0);
+  }
+  $("pauseAtEnd").checked = !!S.pauseAtEnd;
+  $("volume").value = S.volume ?? 100;
+  $("theme").value = S.theme || "purple"; $("accent").value = S.accent || "#b388ff";
+  for (const k of ["outroScene", "mainSource", "obsPort", "obsPassword", "speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
+    if (document.activeElement !== $(k)) $(k).value = S[k] ?? "";
+}
+
+// ---------------- music
+$("musicMode").onchange = (e) => { save({ musicMode: e.target.value }); render(); };
+$("clientId").oninput = (e) => save({ clientId: e.target.value.trim() });
+$("connectBtn").onclick = async () => {
+  const id = $("clientId").value.trim();
+  if (!id) return msg("musicMsg", "Paste your Client ID first", "bad");
+  S = await api("/api/settings", { clientId: id });
+  location.href = "/login";
+};
+async function search() {
+  const q = $("q").value.trim(); if (!q) return;
+  msg("musicMsg", "Searching…");
+  try {
+    const { tracks } = await api("/api/search?q=" + encodeURIComponent(q));
+    const box = $("tracks"); box.innerHTML = "";
+    tracks.forEach((t) => {
+      const d = document.createElement("div"); d.className = "track";
+      d.innerHTML = `<img src="${t.art}"><div class="meta"><div></div><div class="sub"></div></div>`;
+      d.querySelector(".meta div").textContent = t.name;
+      d.querySelector(".sub").textContent = t.artists + " · " + fmt(Math.round(t.durationMs / 1000));
+      d.onclick = () => { save({ track: t, startSeconds: 0 }, "musicMsg"); render(); };
+      box.appendChild(d);
+    });
+    msg("musicMsg", tracks.length ? "Click a song to pick it" : "No results");
+  } catch (e) {
+    msg("musicMsg", e.message, "bad");
+    if (/not connected|401/i.test(e.message)) { S.spotifyConnected = false; render(); }
+  }
+}
+$("searchBtn").onclick = search;
+$("q").onkeydown = (e) => { if (e.key === "Enter") search(); };
+
+function setStart(sec) {
+  sec = Math.max(0, Math.min(parseFloat($("startRange").max) || 9999, sec));
+  save({ startSeconds: Math.round(sec * 10) / 10 }, "musicMsg");
+  $("startRange").value = sec; $("startText").value = fmt(sec);
+}
+$("startRange").oninput = (e) => setStart(parseFloat(e.target.value));
+$("startText").onchange = (e) => setStart(parseTime(e.target.value));
+$("nudgeBack").onclick = () => { setStart((S.startSeconds || 0) - 5); $("testBtn").click(); };
+$("nudgeFwd").onclick = () => { setStart((S.startSeconds || 0) + 5); $("testBtn").click(); };
+$("pauseAtEnd").onchange = (e) => save({ pauseAtEnd: e.target.checked });
+$("volume").oninput = (e) => { save({ volume: +e.target.value }); $("filePlayer").volume = e.target.value / 100; };
+
+$("testBtn").onclick = async () => {
+  if (S.musicMode === "file") {
+    const a = $("filePlayer"); a.volume = (S.volume ?? 100) / 100;
+    a.currentTime = S.startSeconds || 0; a.play(); msg("musicMsg", "Playing from " + fmt(S.startSeconds), "ok"); return;
+  }
+  try { await api("/api/play", { startSeconds: S.startSeconds }); msg("musicMsg", "Playing on Spotify from " + fmt(S.startSeconds), "ok"); }
+  catch (e) { msg("musicMsg", e.message, "bad"); }
+};
+$("pauseBtn").onclick = async () => {
+  if (S.musicMode === "file") return $("filePlayer").pause();
+  try { await api("/api/pause", {}); msg("musicMsg", "Stopped"); } catch (e) { msg("musicMsg", e.message, "bad"); }
+};
+
+async function loadFiles() {
+  const f = await api("/api/files");
+  const sel = $("file"); sel.innerHTML = `<option value="">(pick a file)</option>` + f.music.map(m => `<option></option>`).join("");
+  f.music.forEach((m, i) => { sel.options[i + 1].value = m; sel.options[i + 1].textContent = m; });
+  sel.value = S.file || "";
+  const chips = $("imageChips"); chips.innerHTML = f.images.length ? "" : `<span class="sub">(no images yet)</span>`;
+  f.images.forEach((name) => {
+    const c = document.createElement("span"); c.className = "chip"; c.textContent = name;
+    c.onclick = () => addImage(name); chips.appendChild(c);
+  });
+}
+$("file").onchange = (e) => { save({ file: e.target.value, startSeconds: 0 }); $("filePlayer").src = "/music/" + encodeURIComponent(e.target.value); render(); };
+$("filePlayer").onloadedmetadata = () => render();
+$("refreshFiles").onclick = loadFiles;
+$("refreshImages").onclick = loadFiles;
+
+// ---------------- credits text
+function addImage(name) {
+  const ta = $("creditsText"), lines = ta.value.split("\n");
+  const pos = ta.value.slice(0, ta.selectionStart).split("\n").length - 1;
+  let start = pos; while (start > 0 && !/^(##|---)/.test(lines[start].trim())) start--;
+  let end = start + 1; while (end < lines.length && !/^(##|---|title\s*:)/i.test(lines[end].trim())) end++;
+  const imgLine = lines.slice(start, end).findIndex(l => /^images?\s*:/i.test(l.trim()));
+  if (imgLine >= 0) lines[start + imgLine] = lines[start + imgLine].trimEnd() + ", " + name;
+  else lines.splice(start + 1, 0, "images: " + name);
+  ta.value = lines.join("\n");
+  msg("creditsMsg", "Added " + name + " (remember to Save)");
+}
+$("saveCredits").onclick = async () => {
+  try { await api("/api/credits", { text: $("creditsText").value }); msg("creditsMsg", "Saved", "ok"); preview(); layout(); }
+  catch (e) { msg("creditsMsg", e.message, "bad"); }
+};
+$("creditsText").onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); $("saveCredits").click(); } };
+function preview() { $("previewFrame").src = "/credits?preview=1&nomusic=1&t=" + Date.now(); }
+$("previewBtn").onclick = async () => { await api("/api/credits", { text: $("creditsText").value }); preview(); };
+function fitPreview() {
+  for (const [box, fr, h] of [["previewBox", "previewFrame", 1080], ["layoutBox", "layoutFrame", 1080]]) {
+    const w = $(box).clientWidth; $(fr).style.transform = `scale(${w / 1920})`; $(fr).style.height = h + "px";
+  }
+}
+addEventListener("resize", fitPreview);
+
+// ---------------- OBS
+async function withOBS(fn, quiet) {
+  const obs = new OBS();
+  try {
+    await obs.connect(S.obsPort || 4455, S.obsPassword || "");
+    $("obsPill").textContent = "OBS: connected"; $("obsPill").className = "pill ok";
+    return await fn(obs);
+  } catch (e) {
+    $("obsPill").textContent = "OBS: not connected"; $("obsPill").className = "pill bad";
+    if (!quiet) msg("obsMsg", e.message, "bad");
+  } finally { obs.close(); }
+}
+$("obsTest").onclick = () => withOBS(async (obs) => {
+  const { scenes } = await obs.call("GetSceneList");
+  if (!scenes.some(s => s.sceneName === S.outroScene)) return msg("obsMsg", `Connected, but no scene named "${S.outroScene}"`, "bad");
+  try { await obs.call("GetSceneItemId", { sceneName: S.outroScene, sourceName: S.mainSource }); }
+  catch { return msg("obsMsg", `Connected, but "${S.outroScene}" has no source named "${S.mainSource}"`, "bad"); }
+  msg("obsMsg", "All good: scene and source found", "ok");
+});
+$("obsReset").onclick = () => withOBS(async (obs) => {
+  if (!S.mainHome) return msg("obsMsg", "No saved position yet (roll the credits once first)");
+  const { sceneItemId } = await obs.call("GetSceneItemId", { sceneName: S.mainHome.scene, sourceName: S.mainHome.source });
+  await obs.call("SetSceneItemTransform", { sceneName: S.mainHome.scene, sceneItemId, sceneItemTransform: { positionX: S.mainHome.x, positionY: S.mainHome.y } });
+  msg("obsMsg", "Main screen moved back", "ok");
+});
+$("forgetHome").onclick = async () => { S = await api("/api/settings", { mainHome: null }); msg("obsMsg", "Forgot it. The next roll saves the current spot.", "ok"); };
+$("rollBtn").onclick = () => withOBS(async (obs) => {
+  await obs.call("SetCurrentProgramScene", { sceneName: S.outroScene });
+  msg("obsMsg", "Rolling! (switched to " + S.outroScene + ")", "ok");
+});
+
+for (const k of ["outroScene", "mainSource", "obsPassword"]) $(k).oninput = (e) => save({ [k]: e.target.value }, "obsMsg");
+$("obsPort").oninput = (e) => save({ obsPort: +e.target.value || 4455 }, "obsMsg");
+for (const k of ["speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
+  $(k).oninput = (e) => save({ [k]: parseFloat(e.target.value) || 0 }, "timingMsg");
+
+$("theme").onchange = (e) => { save({ theme: e.target.value }, "timingMsg"); setTimeout(() => { preview(); layout(); }, 600); };
+$("accent").oninput = (e) => save({ accent: e.target.value }, "timingMsg");
+$("accent").onchange = () => setTimeout(() => { preview(); layout(); }, 600);
+
+function layout() { $("layoutFrame").src = "/credits?edit=1&t=" + Date.now(); }
+$("layoutReload").onclick = async () => { await api("/api/credits", { text: $("creditsText").value }); layout(); };
+$("layoutReset").onclick = async () => { S = await api("/api/settings", { imageLayout: {} }); layout(); };
+
+// ---------------- boot
+(async () => {
+  S = await api("/api/settings");
+  $("creditsText").value = (await api("/api/credits")).text;
+  if (S.file) $("filePlayer").src = "/music/" + encodeURIComponent(S.file);
+  render(); await loadFiles(); fitPreview(); preview(); layout();
+  withOBS(async () => {}, true);
+})();
+</script>
+</body>
+</html>

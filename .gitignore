@@ -1,0 +1,13 @@
+# Your Spotify login and personal settings. NEVER commit this.
+settings.json
+settings.json.tmp
+
+# Your personal media
+images/*
+!images/.keep
+music/*
+!music/.keep
+
+__pycache__/
+*.pyc
+.venv/

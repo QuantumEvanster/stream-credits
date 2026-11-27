@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stream Credits overlay</title>
+<!--
+  OBS Browser Source:  URL http://127.0.0.1:8888/credits   Width 1920  Height 1080
+  Tick "Refresh browser when scene becomes active".
+  Test in Chrome without OBS:  http://127.0.0.1:8888/credits?preview=1
+  Photo layout editor (used by the panel): /credits?edit=1
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --accent: #b388ff; --bg1: #0b0314; --bg2: #24093d; --bg3: #3d1466; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent;
+    font-family: "Montserrat", "Segoe UI", Arial, sans-serif; color: #fff; }
+  #fakecam { position: fixed; inset: 0; display: none; z-index: 0;
+    background: linear-gradient(135deg, #2b3a4a, #55606e 50%, #1d2530);
+    align-items: center; justify-content: center; font-size: 8vh; font-weight: 600; color: rgba(255,255,255,.35); }
+  #backdrop { position: fixed; left: 0; right: 0; top: 0; height: 0; z-index: 1; overflow: hidden; background: #000; }
+  #backdrop .sky { position: absolute; left: 0; right: 0; top: 0; height: 100vh; }
+  #sparkles { position: absolute; left: 0; top: 0; width: 100%; height: 100vh; }
+
+  /* purple theme */
+  body.purple #backdrop .sky {
+    background:
+      radial-gradient(60vw 45vh at 20% 25%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
+      radial-gradient(55vw 50vh at 85% 70%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+      linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 55%, var(--bg3) 100%);
+    animation: drift 18s ease-in-out infinite alternate;
+    background-size: 120% 120%, 120% 120%, 100% 100%;
+  }
+  @keyframes drift { from { background-position: 0% 0%, 100% 100%, 0 0; } to { background-position: 100% 60%, 0% 30%, 0 0; } }
+  body.purple .line { text-shadow: 0 0 .5em color-mix(in srgb, var(--accent) 70%, transparent), 0 .12em .35em rgba(0,0,0,.8); }
+  body.purple .heading { color: var(--accent); letter-spacing: .14em; text-transform: uppercase; font-size: .85em;
+    text-shadow: 0 0 .7em var(--accent); }
+  body.purple .heading::after { content: ""; display: block; width: 3.2em; height: 2px; margin: .45em auto 0;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+  body.purple .title { background: linear-gradient(180deg, #fff 20%, color-mix(in srgb, var(--accent) 80%, #fff)); -webkit-background-clip: text;
+    background-clip: text; color: transparent; filter: drop-shadow(0 0 .35em color-mix(in srgb, var(--accent) 80%, transparent)); }
+  body.purple .photos img { border: .35vh solid color-mix(in srgb, var(--accent) 85%, #fff); border-radius: 1vh;
+    box-shadow: 0 0 2.5vh color-mix(in srgb, var(--accent) 60%, transparent), 0 1vh 3vh rgba(0,0,0,.6); }
+  body.purple #fadeout { background: var(--bg1); }
+
+  #roll { position: fixed; left: 0; right: 0; top: 0; z-index: 3; text-align: center;
+    will-change: transform; visibility: hidden; }
+  .section { position: relative; padding: 0 0 26vh; }
+  .section.has-photos { padding-top: 34vh; }
+  .photos { position: absolute; left: 0; right: 0; top: 0; height: 40vh; z-index: -1; }
+  .photos img { position: absolute; left: 50%; width: auto; max-width: 30vw; object-fit: cover;
+    box-shadow: 0 1vh 3vh rgba(0,0,0,.6); user-select: none; -webkit-user-drag: none; }
+  .heading { font-weight: 700; margin-bottom: .55em; }
+  .line { font-weight: 500; margin: 0 0 .55em; line-height: 1.1; text-shadow: 0 .15em .45em rgba(0,0,0,.85); }
+  .title-wrap { padding-bottom: 40vh; }
+  .title { font-weight: 700; font-size: 1.5em; text-shadow: 0 .15em .5em rgba(0,0,0,.9); }
+  body.purple .title { text-shadow: none; }
+  .subtitle { font-weight: 500; opacity: .75; margin-top: .5em; }
+  #fadeout { position: fixed; inset: 0; background: #000; opacity: 0; z-index: 5; pointer-events: none; }
+  #err { position: fixed; left: 1vh; bottom: 1vh; z-index: 9; font: 1.6vh monospace; color: #f88;
+    background: rgba(0,0,0,.7); padding: .4vh .8vh; display: none; white-space: pre; }
+
+  /* layout editor */
+  body.edit { overflow-y: auto; }
+  body.edit #backdrop { position: fixed; height: 100vh !important; }
+  body.edit #roll { position: relative; visibility: visible; transform: none !important; padding-top: 8vh; }
+  body.edit .photos { z-index: 2; }
+  body.edit .photos img { cursor: grab; outline: 2px dashed transparent; }
+  body.edit .photos img:hover { outline-color: rgba(255,255,255,.7); }
+  body.edit .photos img.drag { cursor: grabbing; outline-color: #fff; }
+  #help { display: none; position: fixed; top: 1.2vh; left: 50%; transform: translateX(-50%); z-index: 10;
+    background: rgba(20,8,35,.85); border: 1px solid var(--accent); padding: .8vh 1.6vh; border-radius: 1vh;
+    font-size: 1.9vh; white-space: nowrap; }
+  body.edit #help { display: block; }
+  #saved { color: var(--accent); margin-left: 1vh; opacity: 0; transition: opacity .3s; }
+</style>
+</head>
+<body>
+<div id="fakecam">MAIN SCREEN (preview)</div>
+<div id="backdrop"><div class="sky"></div><canvas id="sparkles"></canvas></div>
+<div id="roll"></div>
+<div id="fadeout"></div>
+<div id="help">Drag photos to move · Scroll on a photo to resize · Shift+scroll to tilt · Double-click to reset<span id="saved">saved ✓</span></div>
+<div id="err"></div>
+<audio id="audio" preload="auto"></audio>
+
+<script src="/obs.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const EDIT = params.has("edit");            // photo layout editor
+const PREVIEW = params.has("preview");      // fake main screen, no OBS
+const NOMUSIC = params.has("nomusic") || EDIT;
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let LAYOUT = {};
+
+function showErr(msg) {
+  console.warn(msg);
+  if (PREVIEW || params.has("debug")) { const e = $("err"); e.style.display = "block"; e.textContent += msg + "\n"; }
+}
+
+// Default collage spots: x in vw from center, y in vh from the section top, h = height in vh, r = tilt
+const SPOTS = [
+  [-21, 9, 24, -2], [0, 2, 24, 1], [21, 8, 24, 2], [-38, 18, 22, 1], [38, 15, 22, -2],
+  [-10, 20, 20, 2], [11, 21, 20, -1], [-30, 1, 20, 0], [30, 0, 20, 0],
+];
+const keyFor = (si, name) => si + ":" + name;
+function spotFor(si, i, name) {
+  const saved = LAYOUT[keyFor(si, name)];
+  if (saved) return saved;
+  const [x, y, h, r] = SPOTS[i % SPOTS.length];
+  return { x, y, h, r };
+}
+function place(img, p) {
+  img.dataset.pos = JSON.stringify(p);
+  img.style.top = p.y + "vh";
+  img.style.height = p.h + "vh";
+  img.style.transform = `translateX(calc(-50% + ${p.x}vw)) rotate(${p.r}deg)`;
+}
+
+function build(credits, s) {
+  const roll = $("roll");
+  roll.style.fontSize = (s.fontSize / 1080 * 100) + "vh";
+  roll.innerHTML = "";
+
+  const tw = document.createElement("div");
+  tw.className = "title-wrap";
+  if (credits.title) {
+    tw.innerHTML = `<div class="title"></div>` + (credits.subtitle ? `<div class="subtitle"></div>` : "");
+    tw.querySelector(".title").textContent = credits.title;
+    if (credits.subtitle) tw.querySelector(".subtitle").textContent = credits.subtitle;
+  }
+
+  // Normal run: title on top, first section at the bottom (it enters first).
+  // Editor: shown in reading order so it's easy to find things.
+  const order = credits.sections.map((sec, si) => ({ sec, si }));
+  if (!EDIT) { roll.appendChild(tw); order.reverse(); }
+
+  order.forEach(({ sec, si }) => {
+    const el = document.createElement("div");
+    el.className = "section" + (sec.images.length ? " has-photos" : "");
+    if (sec.images.length) {
+      const ph = document.createElement("div");
+      ph.className = "photos";
+      sec.images.forEach((name, i) => {
+        const img = document.createElement("img");
+        img.src = /^(https?:|data:)/.test(name) ? name : "/images/" + encodeURIComponent(name);
+        img.draggable = false;
+        img.dataset.key = keyFor(si, name);
+        img.dataset.def = JSON.stringify(spotFor(-1, i, "")); // default spot
+        place(img, spotFor(si, i, name));
+        img.onerror = () => showErr("Image not found: " + name);
+        ph.appendChild(img);
+      });
+      el.appendChild(ph);
+    }
+    if (sec.heading) {
+      const h = document.createElement("div"); h.className = "heading"; h.textContent = sec.heading; el.appendChild(h);
+    }
+    sec.lines.forEach((t) => {
+      const l = document.createElement("div"); l.className = "line"; l.textContent = t; el.appendChild(l);
+    });
+    roll.appendChild(el);
+  });
+  if (EDIT) roll.appendChild(tw);
+  return tw;
+}
+
+// ---------------- theme
+function applyTheme(s) {
+  const purple = (s.theme || "purple") === "purple";
+  document.body.classList.toggle("purple", purple);
+  if (s.accent) document.documentElement.style.setProperty("--accent", s.accent);
+  if (purple) startSparkles(s.accent || "#b388ff");
+}
+function startSparkles(color) {
+  const c = $("sparkles"), ctx = c.getContext("2d");
+  const resize = () => { c.width = innerWidth; c.height = innerHeight; };
+  resize(); addEventListener("resize", resize);
+  const N = 70, dots = Array.from({ length: N }, () => ({
+    x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + .4, s: Math.random() * .015 + .004, p: Math.random() * 6.28,
+  }));
+  (function tick(t) {
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (const d of dots) {
+      d.y += d.s / 60; if (d.y > 1.02) { d.y = -.02; d.x = Math.random(); }
+      const a = .35 + .45 * Math.sin(t / 700 + d.p);
+      ctx.beginPath(); ctx.arc(d.x * c.width, d.y * c.height, d.r * (c.height / 1080) * 1.6, 0, 6.28);
+      ctx.fillStyle = color; ctx.globalAlpha = Math.max(0, a); ctx.shadowColor = color; ctx.shadowBlur = 8; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(tick);
+  })(0);
+}
+
+async function waitForImages() {
+  const imgs = [...document.images];
+  await Promise.race([
+    Promise.all(imgs.map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))),
+    sleep(3000),
+  ]);
+  if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, sleep(1500)]);
+}
+
+// ---------------- layout editor
+function setupEditor() {
+  let saveT = null;
+  const persist = () => {
+    clearTimeout(saveT);
+    saveT = setTimeout(async () => {
+      await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageLayout: LAYOUT }) });
+      $("saved").style.opacity = 1; setTimeout(() => $("saved").style.opacity = 0, 900);
+    }, 300);
+  };
+  const cur = (img) => JSON.parse(img.dataset.pos);
+  const vw = () => innerWidth / 100, vh = () => innerHeight / 100;
+  const round = (n) => Math.round(n * 10) / 10;
+
+  document.querySelectorAll(".photos img").forEach((img) => {
+    img.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); img.setPointerCapture(e.pointerId); img.classList.add("drag");
+      const start = { ...cur(img) }, sx = e.clientX, sy = e.clientY;
+      const move = (ev) => {
+        const p = { ...start, x: round(start.x + (ev.clientX - sx) / vw()), y: round(start.y + (ev.clientY - sy) / vh()) };
+        LAYOUT[img.dataset.key] = p; place(img, p);
+      };
+      const up = () => { img.classList.remove("drag"); img.removeEventListener("pointermove", move); img.removeEventListener("pointerup", up); persist(); };
+      img.addEventListener("pointermove", move); img.addEventListener("pointerup", up);
+    });
+    img.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const p = { ...cur(img) }, dir = (e.deltaY || e.deltaX) > 0 ? -1 : 1;
+      if (e.shiftKey) p.r = round(p.r + dir * 2); else p.h = Math.max(5, Math.min(90, round(p.h + dir * 1.5)));
+      LAYOUT[img.dataset.key] = p; place(img, p); persist();
+    }, { passive: false });
+    img.addEventListener("dblclick", () => {
+      delete LAYOUT[img.dataset.key]; place(img, JSON.parse(img.dataset.def)); persist();
+    });
+  });
+}
+
+// ---------------- music
+async function startMusic(s) {
+  if (NOMUSIC || s.musicMode === "none") return;
+  if (s.musicMode === "file") {
+    if (!s.file) return showErr("No music file picked");
+    const a = $("audio");
+    a.src = "/music/" + encodeURIComponent(s.file);
+    a.volume = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
+    await new Promise(r => { a.oncanplay = r; a.onerror = r; setTimeout(r, 4000); });
+    a.currentTime = Number(s.startSeconds) || 0;
+    try { await a.play(); } catch (e) { showErr("Audio blocked: " + e.message); }
+    return;
+  }
+  try {
+    const r = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) showErr("Spotify: " + ((await r.json()).error || r.status));
+  } catch (e) { showErr("Spotify: " + e.message); }
+}
+
+async function stopMusic(s, seconds) {
+  if (NOMUSIC || !s.pauseAtEnd) return;
+  if (s.musicMode === "file") {
+    const a = $("audio"), v0 = a.volume, steps = 30;
+    for (let i = 1; i <= steps; i++) { a.volume = v0 * (1 - i / steps); await sleep(seconds * 1000 / steps); }
+    a.pause();
+  } else if (s.musicMode === "spotify") {
+    await sleep(seconds * 1000);
+    fetch("/api/pause", { method: "POST" }).catch(() => {});
+  }
+}
+
+// ---------------- OBS main screen slide
+async function setupSlide(s) {
+  if (PREVIEW) {
+    $("fakecam").style.display = "flex";
+    return { move: (frac) => { $("fakecam").style.transform = `translateY(${frac * 100}vh)`; } };
+  }
+  const obs = new OBS();
+  try {
+    await obs.connect(s.obsPort || 4455, s.obsPassword || "");
+    const video = await obs.call("GetVideoSettings");
+    const H = video.baseHeight;
+    const { sceneItemId } = await obs.call("GetSceneItemId", { sceneName: s.outroScene, sourceName: s.mainSource });
+    let home = s.mainHome;
+    if (!home || home.scene !== s.outroScene || home.source !== s.mainSource) {
+      const { sceneItemTransform: t } = await obs.call("GetSceneItemTransform", { sceneName: s.outroScene, sceneItemId });
+      home = { scene: s.outroScene, source: s.mainSource, x: t.positionX, y: t.positionY };
+      fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mainHome: home }) });
+    }
+    let last = null;
+    const move = (frac) => {
+      const y = Math.round(home.y + frac * H);
+      if (y === last) return; last = y;
+      obs.send("SetSceneItemTransform", { sceneName: s.outroScene, sceneItemId, sceneItemTransform: { positionX: home.x, positionY: y } });
+    };
+    move(0);
+    return { move };
+  } catch (e) {
+    showErr("OBS slide skipped: " + e.message);
+    return { move: () => {} };
+  }
+}
+
+// ---------------- main
+async function run() {
+  const [s, c] = await Promise.all([
+    fetch("/api/settings").then(r => r.json()),
+    fetch("/api/credits").then(r => r.json()),
+  ]);
+  LAYOUT = s.imageLayout || {};
+  applyTheme(s);
+  const credits = parseCredits(c.text);
+  const titleWrap = build(credits, s);
+  if (EDIT) { document.body.classList.add("edit"); await waitForImages(); setupEditor(); return; }
+
+  const slide = await setupSlide(s);
+  await waitForImages();
+
+  const roll = $("roll"), back = $("backdrop");
+  const H = window.innerHeight;
+  const scale = H / 1080;
+  const speed = (Number(s.speed) || 95) * scale;
+  const rollH = roll.offsetHeight;
+  const titleEl = titleWrap.firstElementChild;
+  const titleCenter = titleEl ? titleEl.offsetTop + titleEl.offsetHeight / 2 : 0;
+  const stopAt = titleEl ? (H / 2 - titleCenter + rollH) : (rollH + H);
+  const slideDur = Number(s.slideSeconds) > 0 ? Number(s.slideSeconds) : H / speed;
+
+  roll.style.transform = `translateY(${-rollH}px)`;
+  roll.style.visibility = "visible";
+  await sleep((Number(s.startDelay) || 0) * 1000);
+  startMusic(s);
+
+  const t0 = performance.now();
+  await new Promise((done) => {
+    function frame(now) {
+      const t = Math.max(0, (now - t0) / 1000);
+      const offset = Math.min(speed * t, stopAt);
+      roll.style.transform = `translateY(${offset - rollH}px)`;
+      const frac = Math.min(1, t / slideDur);
+      slide.move(frac);
+      back.style.height = (frac * 100) + "vh";
+      if (offset >= stopAt && frac >= 1) return done();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+
+  await sleep((Number(s.titleHoldSeconds) || 0) * 1000);
+  const fade = Number(s.fadeOutSeconds) || 0;
+  $("fadeout").style.transition = `opacity ${fade}s linear`;
+  $("fadeout").style.opacity = 1;
+  stopMusic(s, fade);
+  document.title = "done";
+}
+
+run().catch(e => showErr("Error: " + e.message));
+addEventListener("keydown", (e) => { if (e.code === "Space" && !EDIT) location.reload(); });
+</script>
+</body>
+</html>

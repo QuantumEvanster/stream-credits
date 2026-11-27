@@ -1,0 +1,430 @@
+"""
+Stream Credits - local app
+--------------------------
+Run:  python credits_server.py      (or double-click start.bat)
+Then open the control panel:  http://127.0.0.1:8888/panel
+
+Only uses the Python standard library (Python 3.9+). Nothing to pip install.
+Everything stays on your PC: settings.json holds your Spotify login.
+"""
+import base64
+import hashlib
+import json
+import mimetypes
+import os
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("CREDITS_PORT", "8888"))  # tests use another port
+REDIRECT_URI = f"http://{HOST}:{PORT}/callback"
+SCOPES = "user-modify-playback-state user-read-playback-state"
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(ROOT, "web")
+IMAGES = os.path.join(ROOT, "images")
+MUSIC = os.path.join(ROOT, "music")
+SETTINGS_FILE = os.path.join(ROOT, "settings.json")
+CREDITS_FILE = os.path.join(ROOT, "credits.txt")
+
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+AUDIO_EXT = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
+
+DEFAULT_SETTINGS = {
+    # Spotify
+    "clientId": "",
+    "musicMode": "spotify",          # "spotify", "file", or "none"
+    "track": None,                    # {uri, name, artists, art, durationMs}
+    "file": "",                       # file name inside /music
+    "startSeconds": 0,                # where the song starts (the needle drop)
+    "volume": 100,                    # file mode only, 0-100
+    "pauseAtEnd": True,               # stop the music when the credits finish
+    # OBS
+    "obsPort": 4455,
+    "obsPassword": "",
+    "outroScene": "Outro",
+    "mainSource": "Main",             # the source that slides down
+    "mainHome": None,                 # remembered resting position of mainSource
+    # Look and timing
+    "slideSeconds": 0,                # 0 = main screen slides at the same speed as the credits
+    "startDelay": 0.5,                # seconds before everything starts moving
+    "speed": 95,                      # credits speed in pixels per second (1080p canvas)
+    "titleHoldSeconds": 5,
+    "fadeOutSeconds": 2,
+    "fontSize": 46,
+    "theme": "purple",                # "purple" or "classic" (plain black)
+    "accent": "#b388ff",              # glow / heading / photo frame color
+    "imageLayout": {},                # photo positions from the panel's layout editor
+}
+
+_lock = threading.Lock()
+_pkce = {}  # state -> verifier
+
+
+# ---------------------------------------------------------------- storage
+def load_settings():
+    data = dict(DEFAULT_SETTINGS)
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data.update(json.load(f))
+        except Exception as e:  # corrupt file, keep defaults
+            print("Could not read settings.json:", e)
+    return data
+
+
+def save_settings(data):
+    with _lock:
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, SETTINGS_FILE)
+
+
+def public_settings(s):
+    """Settings safe to send to the pages (no tokens)."""
+    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires")}
+    out["spotifyConnected"] = bool(s.get("refreshToken"))
+    return out
+
+
+def list_files(folder, exts):
+    if not os.path.isdir(folder):
+        return []
+    return sorted(f for f in os.listdir(folder) if os.path.splitext(f)[1].lower() in exts)
+
+
+# ---------------------------------------------------------------- spotify
+class SpotifyError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _http(method, url, data=None, headers=None, form=False):
+    headers = dict(headers or {})
+    body = None
+    if data is not None:
+        if form:
+            body = urllib.parse.urlencode(data).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            body = json.dumps(data).encode()
+            headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            payload = json.loads(raw)
+            err = payload.get("error")
+            msg = err.get("message") if isinstance(err, dict) else (payload.get("error_description") or str(err))
+        except Exception:
+            msg = raw.decode(errors="ignore") or str(e)
+        raise SpotifyError(e.code, msg)
+
+
+def get_access_token():
+    s = load_settings()
+    if not s.get("refreshToken"):
+        raise SpotifyError(401, "Spotify is not connected. Click 'Connect Spotify' in the panel.")
+    if s.get("accessToken") and s.get("tokenExpires", 0) > time.time() + 60:
+        return s["accessToken"]
+    _, tok = _http("POST", "https://accounts.spotify.com/api/token", {
+        "grant_type": "refresh_token",
+        "refresh_token": s["refreshToken"],
+        "client_id": s["clientId"],
+    }, form=True)
+    s["accessToken"] = tok["access_token"]
+    s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
+    if tok.get("refresh_token"):
+        s["refreshToken"] = tok["refresh_token"]
+    save_settings(s)
+    return s["accessToken"]
+
+
+def spotify(method, path, data=None):
+    token = get_access_token()
+    return _http(method, "https://api.spotify.com/v1" + path, data,
+                 headers={"Authorization": "Bearer " + token})
+
+
+def spotify_play(uri, start_ms):
+    """Start a track at a position. Picks a device if none is active.
+
+    Spotify often ignores position_ms when a new track starts, so after
+    starting we watch the player and seek to the needle drop ourselves.
+    """
+    start_ms = int(max(0, start_ms))
+    body = {"uris": [uri], "position_ms": start_ms}
+    device_q = ""
+    try:
+        spotify("PUT", "/me/player/play", body)
+    except SpotifyError as e:
+        if e.status != 404:  # 404 = no active device
+            raise
+        _, dev = spotify("GET", "/me/player/devices")
+        devices = dev.get("devices", [])
+        if not devices:
+            raise SpotifyError(404, "No Spotify device found. Open the Spotify app on this PC and play anything once.")
+        pick = next((d for d in devices if d.get("type") == "Computer"), devices[0])
+        device_q = "&device_id=" + urllib.parse.quote(pick["id"])
+        spotify("PUT", "/me/player/play?" + device_q.lstrip("&"), body)
+    if start_ms < 1500:
+        return
+    seek = f"/me/player/seek?position_ms={start_ms}{device_q}"
+    deadline = time.time() + 4
+    seeked = False
+    while time.time() < deadline:
+        time.sleep(0.15)
+        try:
+            _, st = spotify("GET", "/me/player")
+        except SpotifyError:
+            continue
+        item = (st or {}).get("item") or {}
+        if item.get("uri") != uri:
+            continue  # new track hasn't loaded yet
+        progress = st.get("progress_ms") or 0
+        if abs(progress - start_ms) < 2500:
+            return  # we're at the needle drop
+        try:
+            spotify("PUT", seek)
+            seeked = True
+        except SpotifyError:
+            pass
+        time.sleep(0.25)
+    if not seeked:
+        try:
+            spotify("PUT", seek)  # last try
+        except SpotifyError:
+            pass
+
+
+# ---------------------------------------------------------------- credits.txt
+def read_credits_text():
+    if os.path.exists(CREDITS_FILE):
+        with open(CREDITS_FILE, "r", encoding="utf-8") as f:
+            return f.read()
+    return ""
+
+
+# ---------------------------------------------------------------- web server
+class Handler(BaseHTTPRequestHandler):
+    server_version = "StreamCredits/1.0"
+
+    def log_message(self, fmt, *args):  # quieter console
+        if "/api/" in (args[0] if args else ""):
+            return
+        sys.stdout.write("  " + (fmt % args) + "\n")
+
+    # helpers
+    def _send(self, status, body, ctype="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def _file(self, folder, name):
+        safe = os.path.normpath(os.path.join(folder, name))
+        if not safe.startswith(os.path.normpath(folder) + os.sep) or not os.path.isfile(safe):
+            return self._send(404, {"error": "not found"})
+        ctype = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        size = os.path.getsize(safe)
+        rng = self.headers.get("Range")
+        with open(safe, "rb") as f:
+            if rng and rng.startswith("bytes="):  # audio seeking needs range support
+                a, _, b = rng[6:].partition("-")
+                start = int(a or 0)
+                end = int(b) if b else size - 1
+                end = min(end, size - 1)
+                f.seek(start)
+                data = f.read(end - start + 1)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                data = f.read()
+                self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    # routes
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(url.path)
+        q = urllib.parse.parse_qs(url.query)
+        try:
+            if path in ("/", "/panel"):
+                return self._file(WEB, "panel.html")
+            if path == "/credits":
+                return self._file(WEB, "credits.html")
+            if path == "/obs.js":
+                return self._file(WEB, "obs.js")
+            if path.startswith("/images/"):
+                return self._file(IMAGES, path[len("/images/"):])
+            if path.startswith("/music/"):
+                return self._file(MUSIC, path[len("/music/"):])
+            if path == "/api/settings":
+                return self._send(200, public_settings(load_settings()))
+            if path == "/api/credits":
+                return self._send(200, {"text": read_credits_text()})
+            if path == "/api/files":
+                return self._send(200, {"images": list_files(IMAGES, IMAGE_EXT),
+                                        "music": list_files(MUSIC, AUDIO_EXT)})
+            if path == "/api/search":
+                term = (q.get("q") or [""])[0].strip()
+                if not term:
+                    return self._send(200, {"tracks": []})
+                _, res = spotify("GET", "/search?" + urllib.parse.urlencode(
+                    {"q": term, "type": "track", "limit": 10}))
+                tracks = []
+                for t in res.get("tracks", {}).get("items", []):
+                    imgs = (t.get("album") or {}).get("images") or []
+                    tracks.append({
+                        "uri": t["uri"],
+                        "name": t["name"],
+                        "artists": ", ".join(a["name"] for a in t.get("artists", [])),
+                        "art": imgs[-1]["url"] if imgs else "",
+                        "durationMs": t.get("duration_ms", 0),
+                    })
+                return self._send(200, {"tracks": tracks})
+            if path == "/login":
+                s = load_settings()
+                if not s.get("clientId"):
+                    return self._send(400, "Paste your Spotify Client ID in the panel first.", "text/plain")
+                verifier = secrets.token_urlsafe(64)
+                challenge = base64.urlsafe_b64encode(
+                    hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+                state = secrets.token_urlsafe(16)
+                _pkce[state] = verifier
+                auth = "https://accounts.spotify.com/authorize?" + urllib.parse.urlencode({
+                    "client_id": s["clientId"], "response_type": "code",
+                    "redirect_uri": REDIRECT_URI, "scope": SCOPES, "state": state,
+                    "code_challenge_method": "S256", "code_challenge": challenge,
+                })
+                self.send_response(302)
+                self.send_header("Location", auth)
+                self.end_headers()
+                return
+            if path == "/callback":
+                if "error" in q:
+                    return self._send(400, "Spotify said: " + q["error"][0], "text/plain")
+                state = (q.get("state") or [""])[0]
+                verifier = _pkce.pop(state, None)
+                if not verifier:
+                    return self._send(400, "Login expired. Go back to the panel and click Connect again.", "text/plain")
+                s = load_settings()
+                _, tok = _http("POST", "https://accounts.spotify.com/api/token", {
+                    "grant_type": "authorization_code", "code": q["code"][0],
+                    "redirect_uri": REDIRECT_URI, "client_id": s["clientId"],
+                    "code_verifier": verifier,
+                }, form=True)
+                s["accessToken"] = tok["access_token"]
+                s["refreshToken"] = tok["refresh_token"]
+                s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
+                save_settings(s)
+                return self._send(200, "<h2 style='font-family:sans-serif'>Spotify connected. "
+                                       "You can close this tab and go back to the panel.</h2>"
+                                       "<script>setTimeout(()=>location.href='/panel',1200)</script>",
+                                  "text/html")
+            return self._send(404, {"error": "not found"})
+        except SpotifyError as e:
+            return self._send(e.status if e.status >= 400 else 500, {"error": e.message})
+        except Exception as e:
+            return self._send(500, {"error": str(e)})
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._json_body()
+            if path == "/api/settings":
+                s = load_settings()
+                for k in DEFAULT_SETTINGS:
+                    if k in body:
+                        s[k] = body[k]
+                if body.get("clientId") is not None and body.get("clientId") != load_settings().get("clientId"):
+                    for k in ("refreshToken", "accessToken", "tokenExpires"):
+                        s.pop(k, None)
+                save_settings(s)
+                return self._send(200, public_settings(s))
+            if path == "/api/credits":
+                with open(CREDITS_FILE, "w", encoding="utf-8") as f:
+                    f.write(body.get("text", ""))
+                return self._send(200, {"ok": True})
+            if path == "/api/disconnect":
+                s = load_settings()
+                for k in ("refreshToken", "accessToken", "tokenExpires"):
+                    s.pop(k, None)
+                save_settings(s)
+                return self._send(200, public_settings(s))
+            if path == "/api/play":
+                # Called by the credits page when it starts (or by the panel's Test button).
+                s = load_settings()
+                uri = body.get("uri") or (s.get("track") or {}).get("uri")
+                start = body.get("startSeconds", s.get("startSeconds", 0))
+                if not uri:
+                    return self._send(400, {"error": "Pick a song in the panel first."})
+                spotify_play(uri, float(start) * 1000)
+                return self._send(200, {"ok": True})
+            if path == "/api/pause":
+                spotify("PUT", "/me/player/pause")
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "not found"})
+        except SpotifyError as e:
+            return self._send(e.status if e.status >= 400 else 500, {"error": e.message})
+        except Exception as e:
+            return self._send(500, {"error": str(e)})
+
+
+def main():
+    os.makedirs(IMAGES, exist_ok=True)
+    os.makedirs(MUSIC, exist_ok=True)
+    if not os.path.exists(SETTINGS_FILE):
+        save_settings(dict(DEFAULT_SETTINGS))
+    try:
+        httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError:
+        print(f"Port {PORT} is busy. Is Stream Credits already running?")
+        input("Press Enter to close.")
+        return
+    print("=" * 56)
+    print("  Stream Credits is running.  Keep this window open.")
+    print(f"  Control panel : http://{HOST}:{PORT}/panel")
+    print(f"  OBS overlay   : http://{HOST}:{PORT}/credits")
+    print("  Press Ctrl+C to stop.")
+    print("=" * 56)
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.8, lambda: webbrowser.open(f"http://{HOST}:{PORT}/panel")).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

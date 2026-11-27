@@ -1,0 +1,21 @@
+// Edit this in the control panel (or any text editor).
+// The first section rolls in first. Photos go in the "images" folder.
+
+Directed by: Evan
+Screenplay by: Chat
+Produced by: Evan
+Editor: Evan
+Director of Photography: My Webcam
+Music by: Whoever I picked
+
+## Cast
+images: photo1.jpg, photo2.jpg, photo3.jpg
+The Streamer: Evan Rahman
+Top Chatter: ModName
+Raid Captain: FriendName
+Lurker #1: SomeViewer
+
+## Special Thanks
+Everyone in chat
+
+title: Evan: The Stream

@@ -1,0 +1,18 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run tests",
+      "type": "shell",
+      "command": "python -m unittest discover -s tests -v",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Open preview (needs app running)",
+      "type": "shell",
+      "command": "start http://127.0.0.1:8888/credits?preview=1",
+      "problemMatcher": []
+    }
+  ]
+}

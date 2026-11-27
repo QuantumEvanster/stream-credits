@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Stream Credits",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/credits_server.py",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Run Stream Credits (no browser)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/credits_server.py",
+      "args": ["--no-browser"],
+      "console": "integratedTerminal"
+    }
+  ]
+}

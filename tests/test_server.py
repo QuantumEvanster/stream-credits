@@ -1,0 +1,99 @@
+"""Smoke tests: start the app on a spare port in a temp copy and hit its endpoints.
+Run:  python -m unittest discover -s tests -v   (or Ctrl+Shift+P > "Run Test Task" in VS Code)
+No Spotify or OBS needed."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        for name in ("credits_server.py", "credits.txt"):
+            shutil.copy(os.path.join(ROOT, name), cls.tmp)
+        shutil.copytree(os.path.join(ROOT, "web"), os.path.join(cls.tmp, "web"))
+        cls.port = free_port()
+        env = dict(os.environ, CREDITS_PORT=str(cls.port))
+        cls.proc = subprocess.Popen([sys.executable, "credits_server.py", "--no-browser"], cwd=cls.tmp, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(cls.base + "/api/settings", timeout=1); break
+            except Exception:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate(); cls.proc.wait(5)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=5) as r:
+            return r.status, r.read()
+
+    def post(self, path, data):
+        req = urllib.request.Request(self.base + path, data=json.dumps(data).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_pages_load(self):
+        for path in ("/panel", "/credits", "/obs.js"):
+            status, body = self.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertTrue(len(body) > 100, path)
+
+    def test_settings_roundtrip_and_no_tokens_leak(self):
+        status, s = self.post("/api/settings", {"startSeconds": 106.5, "theme": "purple",
+                                                "imageLayout": {"1:a.jpg": {"x": 1, "y": 2, "h": 20, "r": 0}}})
+        self.assertEqual(status, 200)
+        _, raw = self.get("/api/settings")
+        s = json.loads(raw)
+        self.assertEqual(s["startSeconds"], 106.5)
+        self.assertEqual(s["imageLayout"]["1:a.jpg"]["h"], 20)
+        self.assertNotIn("refreshToken", s)
+        self.assertNotIn("accessToken", s)
+
+    def test_unknown_settings_ignored(self):
+        self.post("/api/settings", {"refreshToken": "hacked"})
+        _, raw = self.get("/api/settings")
+        self.assertFalse(json.loads(raw)["spotifyConnected"])
+
+    def test_credits_save(self):
+        self.post("/api/credits", {"text": "## Cast\nA: B\ntitle: Test"})
+        _, raw = self.get("/api/credits")
+        self.assertIn("title: Test", json.loads(raw)["text"])
+
+    def test_play_without_song_gives_clear_error(self):
+        status, body = self.post("/api/play", {})
+        self.assertGreaterEqual(status, 400)
+        self.assertIn("error", body)
+
+    def test_no_path_escape(self):
+        try:
+            status, _ = self.get("/images/..%2Fcredits_server.py")
+        except urllib.error.HTTPError as e:
+            status = e.code
+        self.assertEqual(status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
