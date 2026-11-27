@@ -154,7 +154,8 @@
 
   <!-- PREVIEW -->
   <section class="span2">
-    <h2>Preview (fake main screen, no music)</h2>
+    <h2>Preview (fake main screen)</h2>
+    <div class="row"><button id="previewMusicBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Preview with music</button><button id="previewStopBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>Stop</button><span class="sub">Plays your song from the needle drop, so you can check the timing.</span></div>
     <div class="preview" id="previewBox"><iframe id="previewFrame"></iframe></div>
   </section>
 
@@ -365,7 +366,12 @@ $("saveCredits").onclick = async () => {
   catch (e) { msg("creditsMsg", e.message, "bad"); }
 };
 $("creditsText").onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); $("saveCredits").click(); } };
-function preview() { $("previewFrame").src = "/credits?preview=1&nomusic=1&t=" + Date.now(); }
+function preview(withMusic) { $("previewFrame").src = "/credits?preview=1" + (withMusic ? "" : "&nomusic=1") + "&t=" + Date.now(); }
+$("previewMusicBtn").onclick = async () => { await api("/api/credits", { text: $("creditsText").value }); preview(true); };
+$("previewStopBtn").onclick = () => {
+  $("previewFrame").src = "about:blank"; // unloading the page stops a music file
+  if (S.musicMode === "spotify") api("/api/pause", {}).catch(() => {});
+};
 $("previewBtn").onclick = async () => { await api("/api/credits", { text: $("creditsText").value }); preview(); };
 function fitPreview() {
   for (const [box, fr, h] of [["previewBox", "previewFrame", 1080], ["layoutBox", "layoutFrame", 1080]]) {
