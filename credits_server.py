@@ -284,6 +284,45 @@ def read_credits_text():
     return ""
 
 
+# ---------------------------------------------------------------- pre-stream check
+def prestream_check():
+    """Everything the server can check before going live. OBS is checked by the panel itself."""
+    s, out = load_settings(), []
+
+    def add(name, ok, detail):
+        out.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    mode = s.get("musicMode")
+    if mode == "spotify":
+        track = s.get("track") or {}
+        add("Song picked", track.get("uri"), track.get("name") or "Pick a song in Music")
+        try:
+            _, dev = spotify("GET", "/me/player/devices")
+            names = [d.get("name") for d in dev.get("devices", [])]
+            add("Spotify ready", names, ", ".join(names) or "Open the Spotify app on this PC and play anything once")
+        except SpotifyError as e:
+            add("Spotify ready", False, e.message)
+    elif mode == "file":
+        add("Music file", s.get("file") and os.path.isfile(os.path.join(MUSIC, s["file"])),
+            s.get("file") or "Pick a file in Music")
+
+    lines = [l.strip() for l in read_credits_text().splitlines()]
+    title = next((l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("title:")), "")
+    add("Credits title", title, title or "Add a line like  title: Evan: The Stream")
+    images = [i.strip() for l in lines if l.lower().startswith(("image:", "images:"))
+              for i in l.split(":", 1)[1].split(",") if i.strip()]
+    missing = [i for i in images if not os.path.isfile(os.path.join(IMAGES, i))]
+    if images:
+        add("Credits photos", not missing, "Missing: " + ", ".join(missing) if missing else f"{len(images)} found")
+    if any(l.lower().startswith("auto:") for l in lines):
+        try:
+            feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
+            add("StreamElements", True, f"{sum(len(v) for v in feed['events'].values())} recent events")
+        except SpotifyError as e:
+            add("StreamElements", False, e.message)
+    return out
+
+
 # ---------------------------------------------------------------- web server
 class Handler(BaseHTTPRequestHandler):
     server_version = "StreamCredits/1.0"
@@ -377,6 +416,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/files":
                 return self._send(200, {"images": list_files(IMAGES, IMAGE_EXT),
                                         "music": list_files(MUSIC, AUDIO_EXT)})
+            if path == "/api/check":
+                return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
                 hours = float(load_settings().get("fallbackHours") or 6)
                 since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])

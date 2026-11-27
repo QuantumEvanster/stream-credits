@@ -86,6 +86,19 @@ class ServerTest(unittest.TestCase):
         _, s = self.post("/api/settings", {"presets": {}})
         self.assertEqual(s["presets"], {})
 
+    def test_prestream_check_flags_problems(self):
+        self.post("/api/settings", {"musicMode": "file", "file": "nope.mp3"})
+        self.post("/api/credits", {"text": "## Cast\nimages: ghost.jpg\nA: B"})
+        _, raw = self.get("/api/check")
+        checks = {c["name"]: c for c in json.loads(raw)["checks"]}
+        self.assertFalse(checks["Music file"]["ok"])
+        self.assertFalse(checks["Credits title"]["ok"])
+        self.assertIn("ghost.jpg", checks["Credits photos"]["detail"])
+        self.post("/api/settings", {"file": "song.mp3"})
+        self.post("/api/credits", {"text": "A: B\ntitle: Ready"})
+        _, raw = self.get("/api/check")
+        self.assertTrue(all(c["ok"] for c in json.loads(raw)["checks"]))
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")
