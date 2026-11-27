@@ -73,6 +73,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(s["startSeconds"], 106.5)
         self.assertEqual(s["imageLayout"]["1:a.jpg"]["h"], 20)
         self.assertNotIn("refreshToken", s)
+        self.post("/api/settings", {"seJwt": "secret-jwt"})
+        _, raw = self.get("/api/settings")
+        self.assertNotIn("secret-jwt", raw.decode())  # the JWT never reaches the pages
+        self.assertTrue(json.loads(raw)["seConnected"])
         self.assertNotIn("accessToken", s)
 
     def test_unknown_settings_ignored(self):

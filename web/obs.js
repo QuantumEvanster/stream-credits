@@ -85,3 +85,36 @@ function parseCredits(text) {
   out.sections = out.sections.filter(s => s.heading || s.lines.length || s.images.length);
   return out;
 }
+
+// ---------------------------------------------------------------- StreamElements "auto:" lines
+// "auto: follows, raids" in credits.txt becomes one line per name from your StreamElements activity feed.
+const AUTO_LISTS = {
+  follows: e => [e.follows], subs: e => [e.subs], gifts: e => [e.gifts], cheers: e => [e.cheers],
+  tips: e => [e.tips], raids: e => [e.raided], redemptions: e => [e.rewardredemptions],
+};
+const AUTO_LINE = /^\s*auto\s*:\s*(.*)$/i;
+
+function hasAutoLines(text) { return (text || "").split(/\r?\n/).some(l => AUTO_LINE.test(l)); }
+
+// credits = /api/streamelements data (or null). placeholder = show sample text when a list is empty.
+function expandAuto(text, credits, placeholder) {
+  const events = (credits && credits.events) || {};
+  return (text || "").split(/\r?\n/).flatMap((line) => {
+    const m = line.match(AUTO_LINE);
+    if (!m) return [line];
+    const keys = m[1].split(",").map(k => k.trim().toLowerCase()).filter(Boolean);
+    const names = [];
+    for (const k of keys) for (const list of (AUTO_LISTS[k] ? AUTO_LISTS[k](events) : [])) for (const n of (list || []))
+      if (n && !names.includes(n)) names.push(n);
+    if (!names.length && placeholder) return [`(${keys.join(", ")} show here)`];
+    return names;
+  }).join("\n");
+}
+
+// since = when the stream started (ms), or null for the last few hours.
+async function getAutoCredits(since) {
+  const r = await fetch("/api/streamelements" + (since ? "?since=" + Math.round(since) : ""));
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}

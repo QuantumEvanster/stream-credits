@@ -62,6 +62,8 @@ DEFAULT_SETTINGS = {
     "theme": "classic",               # credits look: "classic" (plain black) or "purple"
     "accent": "#b388ff",              # glow / heading / photo frame color
     "imageLayout": {},                # photo positions from the panel's layout editor
+    "seJwt": "",                      # StreamElements JWT for "auto:" lines (secret, never sent to the pages)
+    "fallbackHours": 6,               # not live: "auto:" lines use the last N hours of activity
 }
 
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
@@ -90,8 +92,9 @@ def save_settings(data):
 
 def public_settings(s):
     """Settings safe to send to the pages (no tokens)."""
-    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires")}
+    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires", "seJwt")}
     out["spotifyConnected"] = bool(s.get("refreshToken"))
+    out["seConnected"] = bool(s.get("seJwt"))
     return out
 
 
@@ -240,6 +243,38 @@ def _play_and_seek(uri, start_ms):
             pass
 
 
+# ---------------------------------------------------------------- StreamElements
+SE_API = "https://api.streamelements.com/kappa/v2"
+# StreamElements activity type -> list name used by "auto:" lines
+SE_LISTS = {"follow": "follows", "subscriber": "subs", "cheer": "cheers", "raid": "raided",
+            "tip": "tips", "redemption": "rewardredemptions"}
+
+
+def streamelements_credits(since_ms):
+    """Names from your StreamElements activity feed since since_ms, oldest first."""
+    jwt = load_settings().get("seJwt")
+    if not jwt:
+        raise SpotifyError(400, "Paste your StreamElements JWT in the panel first.")
+    headers = {"Authorization": "Bearer " + jwt, "Accept": "application/json"}
+    _, me = _http("GET", SE_API + "/channels/me", headers=headers)
+    query = [("after", int(since_ms)), ("before", int(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
+    query += [("types", t) for t in SE_LISTS]
+    _, acts = _http("GET", f"{SE_API}/activities/{me['_id']}?{urllib.parse.urlencode(query)}", headers=headers)
+    if isinstance(acts, dict):
+        acts = acts.get("docs", [])
+    events = {name: [] for name in SE_LISTS.values()}
+    events["gifts"] = []
+    for a in sorted(acts, key=lambda a: a.get("createdAt", "")):
+        d = a.get("data") or {}
+        name = d.get("displayName") or d.get("username")
+        kind = SE_LISTS.get(a.get("type"))
+        if name and kind:
+            events[kind].append(name)
+        if a.get("type") == "subscriber" and d.get("gifted") and d.get("sender"):
+            events["gifts"].append(d["sender"])
+    return {"events": events}
+
+
 # ---------------------------------------------------------------- credits.txt
 def read_credits_text():
     if os.path.exists(CREDITS_FILE):
@@ -341,6 +376,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/files":
                 return self._send(200, {"images": list_files(IMAGES, IMAGE_EXT),
                                         "music": list_files(MUSIC, AUDIO_EXT)})
+            if path == "/api/streamelements":
+                hours = float(load_settings().get("fallbackHours") or 6)
+                since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])
+                return self._send(200, streamelements_credits(since))
             if path == "/api/search":
                 term = (q.get("q") or [""])[0].strip()
                 if not term:

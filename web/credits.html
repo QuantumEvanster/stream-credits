@@ -304,6 +304,17 @@ async function setupSlide(s) {
   }
 }
 
+// When the OBS stream started (ms), so "auto:" lines only list this stream. null when not live.
+async function streamStartedAt(s) {
+  if (PREVIEW || EDIT) return null;
+  const obs = new OBS();
+  try {
+    await obs.connect(s.obsPort || 4455, s.obsPassword || "");
+    const st = await obs.call("GetStreamStatus");
+    return st.outputActive ? Date.now() - st.outputDuration : null;
+  } catch { return null; } finally { obs.close(); }
+}
+
 // ---------------- main
 async function run() {
   const [s, c] = await Promise.all([
@@ -312,7 +323,14 @@ async function run() {
   ]);
   LAYOUT = s.imageLayout || {};
   applyTheme(s);
-  const credits = parseCredits(c.text);
+  let text = c.text;
+  if (hasAutoLines(text)) {
+    let feed = null;
+    try { feed = await getAutoCredits(await streamStartedAt(s)); }
+    catch (e) { showErr("Auto credits: " + e.message); }
+    text = expandAuto(text, feed, PREVIEW || EDIT);
+  }
+  const credits = parseCredits(text);
   const titleWrap = build(credits, s);
   if (EDIT) { document.body.classList.add("edit"); await waitForImages(); setupEditor(); return; }
 
