@@ -437,7 +437,7 @@ $("obsReset").onclick = () => withOBS(async (obs) => {
 $("forgetHome").onclick = async () => { S = await api("/api/settings", { mainHome: null }); msg("obsMsg", "Forgot it. The next roll saves the current spot.", "ok"); };
 $("rollBtn").onclick = () => withOBS(async (obs) => {
   await obs.call("SetCurrentProgramScene", { sceneName: S.outroScene });
-  msg("obsMsg", "Rolling! (switched to " + S.outroScene + ")", "ok");
+  msg("obsMsg", "Credits rolling (switched to " + S.outroScene + ")", "ok");
 });
 
 for (const k of ["outroScene", "mainSource", "obsPassword"]) $(k).oninput = (e) => save({ [k]: e.target.value }, "obsMsg");

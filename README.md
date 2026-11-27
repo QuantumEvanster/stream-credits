@@ -40,7 +40,7 @@ Double-click **`start.bat`**. The control panel opens at `http://127.0.0.1:8888/
 
 ## 5. Roll it
 Any of these work, because the credits start the moment the `Outro` scene goes live:
-- The **▶ Roll credits** button in the panel
+- The **Roll credits** button in the panel
 - A **Stream Deck** button: add the **OBS Studio → Scene** action and pick `Outro`
 - An OBS hotkey for switching to `Outro`
 
