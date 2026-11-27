@@ -1,0 +1,54 @@
+"""spotify_play must land on the needle drop even when Spotify ignores position_ms."""
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import credits_server as cs  # noqa: E402
+
+URI = "spotify:track:abc"
+
+
+class FakeSpotify:
+    """Starts every new track at 0:00 (the bug) and only moves on an explicit seek."""
+    def __init__(self, polls_before_loaded=2):
+        self.progress, self.loaded_after, self.calls = 0, polls_before_loaded, []
+
+    def __call__(self, method, path, data=None):
+        self.calls.append((method, path))
+        if path.startswith("/me/player/play"):
+            self.progress = 0
+        elif path.startswith("/me/player/seek"):
+            self.progress = int(path.split("position_ms=")[1].split("&")[0])
+        elif path == "/me/player":
+            self.loaded_after -= 1
+            item = {"uri": URI} if self.loaded_after < 0 else {"uri": "spotify:track:old"}
+            return 200, {"item": item, "progress_ms": self.progress}
+        return 204, {}
+
+
+class NeedleDropTest(unittest.TestCase):
+    def run_play(self, start_ms, fake):
+        with mock.patch.object(cs, "spotify", fake), mock.patch.object(cs.time, "sleep"):
+            cs.spotify_play(URI, start_ms)
+        return fake
+
+    def test_seeks_when_spotify_ignores_start(self):
+        fake = self.run_play(106500, FakeSpotify())
+        self.assertIn(("PUT", "/me/player/seek?position_ms=106500"), fake.calls)
+        self.assertEqual(fake.progress, 106500)
+
+    def test_waits_for_new_track_before_seeking(self):
+        fake = self.run_play(60000, FakeSpotify(polls_before_loaded=3))
+        first_seek = next(i for i, c in enumerate(fake.calls) if "seek" in c[1])
+        polls_before = sum(1 for c in fake.calls[:first_seek] if c[1] == "/me/player")
+        self.assertGreaterEqual(polls_before, 4)  # never seeks the old track
+
+    def test_no_seek_near_start(self):
+        fake = self.run_play(500, FakeSpotify())
+        self.assertFalse(any("seek" in c[1] for c in fake.calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

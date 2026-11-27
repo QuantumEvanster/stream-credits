@@ -64,7 +64,7 @@ DEFAULT_SETTINGS = {
     "imageLayout": {},                # photo positions from the panel's layout editor
 }
 
-_lock = threading.Lock()
+_lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
 
@@ -136,6 +136,11 @@ def _http(method, url, data=None, headers=None, form=False):
 
 
 def get_access_token():
+    with _lock:
+        return _get_access_token()
+
+
+def _get_access_token():
     s = load_settings()
     if not s.get("refreshToken"):
         raise SpotifyError(401, "Spotify is not connected. Click 'Connect Spotify' in the panel.")
@@ -257,9 +262,16 @@ class Handler(BaseHTTPRequestHandler):
         with open(safe, "rb") as f:
             if rng and rng.startswith("bytes="):  # audio seeking needs range support
                 a, _, b = rng[6:].partition("-")
-                start = int(a or 0)
-                end = int(b) if b else size - 1
-                end = min(end, size - 1)
+                if a:
+                    start, end = int(a), min(int(b) if b else size - 1, size - 1)
+                else:  # "bytes=-N" means the last N bytes
+                    start, end = max(0, size - int(b)), size - 1
+                if start >= size or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 f.seek(start)
                 data = f.read(end - start + 1)
                 self.send_response(206)
@@ -274,7 +286,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     # routes
+    def _bad_origin(self):
+        # Block DNS rebinding: only answer requests addressed to this machine.
+        if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
+            self._send(403, {"error": "forbidden host"})
+            return True
+        return False
+
     def do_GET(self):
+        if self._bad_origin():
+            return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
         q = urllib.parse.parse_qs(url.query)
@@ -344,10 +365,12 @@ class Handler(BaseHTTPRequestHandler):
                     "redirect_uri": REDIRECT_URI, "client_id": s["clientId"],
                     "code_verifier": verifier,
                 }, form=True)
-                s["accessToken"] = tok["access_token"]
-                s["refreshToken"] = tok["refresh_token"]
-                s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    s["accessToken"] = tok["access_token"]
+                    s["refreshToken"] = tok["refresh_token"]
+                    s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
+                    save_settings(s)
                 return self._send(200, "<h2 style='font-family:sans-serif'>Spotify connected. "
                                        "You can close this tab and go back to the panel.</h2>"
                                        "<script>setTimeout(()=>location.href='/panel',1200)</script>",
@@ -361,26 +384,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         try:
+            if self._bad_origin():
+                return
+            # Only JSON: a web page can't send that cross-site without a CORS preflight, which we never allow.
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self._send(415, {"error": "send JSON"})
             body = self._json_body()
             if path == "/api/settings":
-                s = load_settings()
-                for k in DEFAULT_SETTINGS:
-                    if k in body:
-                        s[k] = body[k]
-                if body.get("clientId") is not None and body.get("clientId") != load_settings().get("clientId"):
-                    for k in ("refreshToken", "accessToken", "tokenExpires"):
-                        s.pop(k, None)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    if body.get("clientId") is not None and body["clientId"] != s.get("clientId"):
+                        for k in ("refreshToken", "accessToken", "tokenExpires"):
+                            s.pop(k, None)
+                    for k in DEFAULT_SETTINGS:
+                        if k in body:
+                            s[k] = body[k]
+                    save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/credits":
                 with open(CREDITS_FILE, "w", encoding="utf-8") as f:
                     f.write(body.get("text", ""))
                 return self._send(200, {"ok": True})
             if path == "/api/disconnect":
-                s = load_settings()
-                for k in ("refreshToken", "accessToken", "tokenExpires"):
-                    s.pop(k, None)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    for k in ("refreshToken", "accessToken", "tokenExpires"):
+                        s.pop(k, None)
+                    save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/play":
                 # Called by the credits page when it starts (or by the panel's Test button).

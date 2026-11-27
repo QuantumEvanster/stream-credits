@@ -26,6 +26,9 @@ class ServerTest(unittest.TestCase):
         for name in ("credits_server.py", "credits.txt"):
             shutil.copy(os.path.join(ROOT, name), cls.tmp)
         shutil.copytree(os.path.join(ROOT, "web"), os.path.join(cls.tmp, "web"))
+        os.makedirs(os.path.join(cls.tmp, "music"))
+        with open(os.path.join(cls.tmp, "music", "song.mp3"), "wb") as f:
+            f.write(bytes(range(256)) * 4)  # 1024 bytes
         cls.port = free_port()
         env = dict(os.environ, CREDITS_PORT=str(cls.port))
         cls.proc = subprocess.Popen([sys.executable, "credits_server.py", "--no-browser"], cwd=cls.tmp, env=env,
@@ -86,6 +89,48 @@ class ServerTest(unittest.TestCase):
         status, body = self.post("/api/play", {})
         self.assertGreaterEqual(status, 400)
         self.assertIn("error", body)
+
+    def test_rejects_non_json_post(self):
+        # A web page can send text/plain cross-site without asking; it must be refused.
+        req = urllib.request.Request(self.base + "/api/credits", data=b'{"text":"HACKED"}', method="POST",
+                                     headers={"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 415)
+        _, raw = self.get("/api/credits")
+        self.assertNotIn("HACKED", json.loads(raw)["text"])
+
+    def test_rejects_foreign_host(self):
+        req = urllib.request.Request(self.base + "/api/settings", headers={"Host": f"evil.example:{self.port}"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+
+    def test_parallel_saves_keep_every_change(self):
+        # Before the lock covered read-modify-write, one of two parallel saves could be lost.
+        import threading
+        keys = ["speed", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize", "slideSeconds"]
+        for round_ in range(5):
+            ts = [threading.Thread(target=self.post, args=("/api/settings", {k: 100 + round_})) for k in keys]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            _, raw = self.get("/api/settings")
+            s = json.loads(raw)
+            self.assertEqual([s[k] for k in keys], [100 + round_] * len(keys))
+
+    def range_get(self, rng):
+        req = urllib.request.Request(self.base + "/music/song.mp3", headers={"Range": rng})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.headers.get("Content-Range"), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Content-Range"), b""
+
+    def test_audio_ranges(self):
+        self.assertEqual(self.range_get("bytes=0-9")[:2], (206, "bytes 0-9/1024"))
+        status, cr, body = self.range_get("bytes=-100")  # last 100 bytes
+        self.assertEqual((status, cr, len(body)), (206, "bytes 924-1023/1024", 100))
+        self.assertEqual(body[0], 924 % 256)
+        self.assertEqual(self.range_get("bytes=5000-")[:2], (416, "bytes */1024"))  # past the end
 
     def test_no_path_escape(self):
         try:
