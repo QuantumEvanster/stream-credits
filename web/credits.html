@@ -266,7 +266,7 @@ async function stopMusic(s, seconds) {
     a.pause();
   } else if (s.musicMode === "spotify") {
     await sleep(seconds * 1000);
-    fetch("/api/pause", { method: "POST" }).catch(() => {});
+    fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
   }
 }
 

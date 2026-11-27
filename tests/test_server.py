@@ -87,6 +87,22 @@ class ServerTest(unittest.TestCase):
         self.assertGreaterEqual(status, 400)
         self.assertIn("error", body)
 
+    def test_rejects_non_json_post(self):
+        # A web page can send text/plain cross-site without asking; it must be refused.
+        req = urllib.request.Request(self.base + "/api/credits", data=b'{"text":"HACKED"}', method="POST",
+                                     headers={"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 415)
+        _, raw = self.get("/api/credits")
+        self.assertNotIn("HACKED", json.loads(raw)["text"])
+
+    def test_rejects_foreign_host(self):
+        req = urllib.request.Request(self.base + "/api/settings", headers={"Host": f"evil.example:{self.port}"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+
     def test_no_path_escape(self):
         try:
             status, _ = self.get("/images/..%2Fcredits_server.py")

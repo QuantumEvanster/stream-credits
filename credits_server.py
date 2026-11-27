@@ -274,7 +274,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     # routes
+    def _bad_origin(self):
+        # Block DNS rebinding: only answer requests addressed to this machine.
+        if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
+            self._send(403, {"error": "forbidden host"})
+            return True
+        return False
+
     def do_GET(self):
+        if self._bad_origin():
+            return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
         q = urllib.parse.parse_qs(url.query)
@@ -361,6 +370,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         try:
+            if self._bad_origin():
+                return
+            # Only JSON: a web page can't send that cross-site without a CORS preflight, which we never allow.
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self._send(415, {"error": "send JSON"})
             body = self._json_body()
             if path == "/api/settings":
                 s = load_settings()
