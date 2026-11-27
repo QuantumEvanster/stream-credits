@@ -64,7 +64,7 @@ DEFAULT_SETTINGS = {
     "imageLayout": {},                # photo positions from the panel's layout editor
 }
 
-_lock = threading.Lock()
+_lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
 
@@ -136,6 +136,11 @@ def _http(method, url, data=None, headers=None, form=False):
 
 
 def get_access_token():
+    with _lock:
+        return _get_access_token()
+
+
+def _get_access_token():
     s = load_settings()
     if not s.get("refreshToken"):
         raise SpotifyError(401, "Spotify is not connected. Click 'Connect Spotify' in the panel.")
@@ -353,10 +358,12 @@ class Handler(BaseHTTPRequestHandler):
                     "redirect_uri": REDIRECT_URI, "client_id": s["clientId"],
                     "code_verifier": verifier,
                 }, form=True)
-                s["accessToken"] = tok["access_token"]
-                s["refreshToken"] = tok["refresh_token"]
-                s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    s["accessToken"] = tok["access_token"]
+                    s["refreshToken"] = tok["refresh_token"]
+                    s["tokenExpires"] = time.time() + tok.get("expires_in", 3600)
+                    save_settings(s)
                 return self._send(200, "<h2 style='font-family:sans-serif'>Spotify connected. "
                                        "You can close this tab and go back to the panel.</h2>"
                                        "<script>setTimeout(()=>location.href='/panel',1200)</script>",
@@ -377,24 +384,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(415, {"error": "send JSON"})
             body = self._json_body()
             if path == "/api/settings":
-                s = load_settings()
-                for k in DEFAULT_SETTINGS:
-                    if k in body:
-                        s[k] = body[k]
-                if body.get("clientId") is not None and body.get("clientId") != load_settings().get("clientId"):
-                    for k in ("refreshToken", "accessToken", "tokenExpires"):
-                        s.pop(k, None)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    if body.get("clientId") is not None and body["clientId"] != s.get("clientId"):
+                        for k in ("refreshToken", "accessToken", "tokenExpires"):
+                            s.pop(k, None)
+                    for k in DEFAULT_SETTINGS:
+                        if k in body:
+                            s[k] = body[k]
+                    save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/credits":
                 with open(CREDITS_FILE, "w", encoding="utf-8") as f:
                     f.write(body.get("text", ""))
                 return self._send(200, {"ok": True})
             if path == "/api/disconnect":
-                s = load_settings()
-                for k in ("refreshToken", "accessToken", "tokenExpires"):
-                    s.pop(k, None)
-                save_settings(s)
+                with _lock:
+                    s = load_settings()
+                    for k in ("refreshToken", "accessToken", "tokenExpires"):
+                        s.pop(k, None)
+                    save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/play":
                 # Called by the credits page when it starts (or by the panel's Test button).

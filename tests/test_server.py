@@ -103,6 +103,17 @@ class ServerTest(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(e.exception.code, 403)
 
+    def test_parallel_saves_keep_every_change(self):
+        # Before the lock covered read-modify-write, one of two parallel saves could be lost.
+        import threading
+        keys = ["speed", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize", "slideSeconds"]
+        for round_ in range(5):
+            ts = [threading.Thread(target=self.post, args=("/api/settings", {k: 100 + round_})) for k in keys]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            _, raw = self.get("/api/settings")
+            s = json.loads(raw)
+            self.assertEqual([s[k] for k in keys], [100 + round_] * len(keys))
+
     def test_no_path_escape(self):
         try:
             status, _ = self.get("/images/..%2Fcredits_server.py")
