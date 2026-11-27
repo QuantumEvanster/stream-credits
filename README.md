@@ -1,6 +1,6 @@
 # Stream Credits
 
-Movie-style outro for OBS: your main screen slides down, the credits ride down with it, photos travel next to the text, a title card stops in the middle, and your song starts at the exact second you pick.
+Movie-style outro for OBS: your main screen slides down, the credits ride down with it, photos travel next to the text, a title card stops in the middle, and your song starts at the exact second you pick. Follower and sub names can fill in from StreamElements.
 
 ## What's in the folder
 | File | What it is |
@@ -44,6 +44,8 @@ Any of these work, because the credits start the moment the `Outro` scene goes l
 - A **Stream Deck** button: add the **OBS Studio → Scene** action and pick `Outro`
 - An OBS hotkey for switching to `Outro`
 
+Before you go live, click **Pre-stream check** at the top of the panel. It checks the song, Spotify, the credits, StreamElements and your OBS scene, and tells you what to fix.
+
 **Tip:** add the panel as a dock inside OBS: **Docks → Custom Browser Docks**, name `Credits`, URL `http://127.0.0.1:8888/panel`.
 
 ---
@@ -51,6 +53,7 @@ Any of these work, because the credits start the moment the `Outro` scene goes l
 ## Picking the song and the needle drop
 - Search, click a song, then drag the **Needle drop** slider (or type `1:42`).
 - **Test from needle drop** plays it on Spotify from that second. Use **−5s / +5s** to fine-tune.
+- Spotify is muted while it jumps to your second, then fades back in, so nobody hears the intro.
 - **Stop the music when credits finish** fades and stops it at the end.
 
 ## Editing the credits
@@ -64,20 +67,36 @@ The Streamer: Evan
 
 title: Evan: The Stream    <- final card, stops in the middle
 ```
-Click **Save text**, then **Preview below** to watch it without OBS.
+Click **Save text**, then **Preview below** to watch it without OBS. **Preview with music** plays your song too, so you can check the timing.
+
+## Names from StreamElements
+Write `auto: follows` (or `subs`, `gifts`, `cheers`, `tips`, `raids`, `redemptions`, or a few of them with commas) and each name gets its own line when the credits roll:
+```
+## Thanks for the follow
+auto: follows
+
+## Subs and gifts
+auto: subs, gifts
+```
+While you're live it lists everyone since the stream started. Offline (like when testing), it uses the last few hours.
+
+To connect it, paste your StreamElements JWT in the panel under **Auto credits**. Find it on the StreamElements dashboard: click your avatar (top right), pick your channel, and copy the JWT. Treat it like a password. It stays in `settings.json` on your PC.
+
+## Presets
+Save the song, needle drop, credits text and photo layout together under a name, like "Chill stream" or "Game night". Load one with one click before you go live.
 
 ## Placing photos
 Panel → **Photo layout**: drag a photo to move it, scroll on it to resize, Shift+scroll to tilt, double-click to reset. It saves by itself.
 
 ## Tuning (panel → Look and timing)
-- **Style**: Purple glow (default) or Classic black. **Accent color** changes the glow, headings and photo frames.
+- **Credits style**: Classic black (default) or Purple glow. **Accent color** changes the purple glow, headings and photo frames.
 - **Credits speed**: 95 is close to the clip. Higher is faster.
 - **Main screen slide**: 0 keeps the screen glued under the credits (like the clip). Put a number to make it slide off faster.
 - **Title hold / Fade out / Text size**: what they say.
 
 ## Troubleshooting
 - **Nothing moves in OBS**: open `http://127.0.0.1:8888/credits?debug=1` as the browser source URL to see error messages on screen.
-- **Main screen stuck at the bottom**: panel → **Put main screen back**.
+- **Main screen stuck at the bottom**: it goes back by itself after the fade. If it doesn't, panel → **Put main screen back**.
 - **Moved the Main source on purpose**: panel → OBS → **Forget saved position**.
 - **"No Spotify device found"**: open the Spotify app and play anything for a second.
 - **Port 8888 busy**: the app is already running in another window.
