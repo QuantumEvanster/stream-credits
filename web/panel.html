@@ -19,7 +19,8 @@
   header { padding:14px 24px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:var(--bg); position:sticky; top:0; z-index:5; }
   header h1 { font-size:16px; font-weight:600; margin:0 auto 0 0; display:flex; align-items:center; gap:10px; letter-spacing:-.01em; }
   header h1 .logo { width:24px; height:24px; border-radius:6px; background:var(--acc); display:inline-flex; align-items:center; justify-content:center; color:#fff; }
-  main { display:grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap:16px; padding:24px; max-width:1360px; margin:0 auto; }
+  main { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:16px; padding:24px; max-width:1360px; margin:0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
   section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
   h2 { font-size:14px; font-weight:600; margin:0 0 14px; color:var(--text); }
   label { display:block; font-size:12px; font-weight:500; color:var(--dim); margin:12px 0 6px; }
