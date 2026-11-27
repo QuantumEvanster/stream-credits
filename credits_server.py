@@ -64,6 +64,7 @@ DEFAULT_SETTINGS = {
     "imageLayout": {},                # photo positions from the panel's layout editor
     "seJwt": "",                      # StreamElements JWT for "auto:" lines (secret, never sent to the pages)
     "fallbackHours": 6,               # not live: "auto:" lines use the last N hours of activity
+    "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
 
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other

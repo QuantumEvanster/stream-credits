@@ -77,6 +77,20 @@
 </header>
 
 <main>
+  <!-- PRESETS -->
+  <section class="span2">
+    <h2>Presets</h2>
+    <div class="row">
+      <select id="presetSel" aria-label="Saved presets"></select>
+      <button id="presetLoad">Load</button>
+      <input id="presetName" placeholder="Chill stream" aria-label="Preset name">
+      <button id="presetSave" class="primary">Save current as preset</button>
+      <button id="presetDelete">Delete</button>
+    </div>
+    <div class="sub" style="margin-top:6px">A preset keeps the song, needle drop, credits text and photo layout together, so you can switch with one click.</div>
+    <div class="msg" id="presetMsg"></div>
+  </section>
+
   <!-- MUSIC -->
   <section>
     <h2>1 · Music</h2>
@@ -268,6 +282,7 @@ function render() {
     if (document.activeElement !== $("startText")) $("startText").value = fmt(S.startSeconds || 0);
   }
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
+  renderPresets();
   $("sePill").textContent = S.seConnected ? "saved" : "not set"; $("sePill").className = "pill " + (S.seConnected ? "ok" : "");
   if (document.activeElement !== $("fallbackHours")) $("fallbackHours").value = S.fallbackHours ?? 6;
   $("volume").value = S.volume ?? 100;
@@ -423,6 +438,46 @@ $("accent").onchange = () => setTimeout(() => { preview(); layout(); }, 600);
 function layout() { $("layoutFrame").src = "/credits?edit=1&t=" + Date.now(); }
 $("layoutReload").onclick = async () => { await api("/api/credits", { text: $("creditsText").value }); layout(); };
 $("layoutReset").onclick = async () => { S = await api("/api/settings", { imageLayout: {} }); layout(); };
+
+// ---------------- presets
+const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "volume", "pauseAtEnd", "imageLayout"];
+function renderPresets() {
+  const names = Object.keys(S.presets || {}).sort(), sel = $("presetSel"), keep = sel.value;
+  sel.innerHTML = names.length ? "" : "<option value=''>(no presets yet)</option>";
+  names.forEach((n) => { const o = document.createElement("option"); o.value = o.textContent = n; sel.appendChild(o); });
+  if (names.includes(keep)) sel.value = keep;
+}
+$("presetSave").onclick = async () => {
+  const name = $("presetName").value.trim() || $("presetSel").value;
+  if (!name) return msg("presetMsg", "Type a name for the preset first", "bad");
+  const snap = { credits: $("creditsText").value };
+  PRESET_KEYS.forEach((k) => { snap[k] = S[k]; });
+  S = await api("/api/settings", { presets: { ...(S.presets || {}), [name]: snap } });
+  $("presetName").value = ""; renderPresets(); $("presetSel").value = name;
+  msg("presetMsg", `Saved "${name}"`, "ok");
+};
+$("presetLoad").onclick = async () => {
+  const name = $("presetSel").value, p = (S.presets || {})[name];
+  if (!p) return msg("presetMsg", "Pick a preset first", "bad");
+  const patch = {}; PRESET_KEYS.forEach((k) => { if (k in p) patch[k] = p[k]; });
+  await api("/api/credits", { text: p.credits || "" });
+  S = await api("/api/settings", patch);
+  $("creditsText").value = p.credits || "";
+  if (S.file) $("filePlayer").src = "/music/" + encodeURIComponent(S.file);
+  render(); await loadFiles(); preview(); layout();
+  msg("presetMsg", `Loaded "${name}"`, "ok");
+};
+let deleteArmed = null;
+$("presetDelete").onclick = async () => {
+  const name = $("presetSel").value;
+  if (!name || !(S.presets || {})[name]) return;
+  if (deleteArmed !== name) { deleteArmed = name; $("presetDelete").textContent = "Click again to delete"; return; }
+  deleteArmed = null; $("presetDelete").textContent = "Delete";
+  const rest = { ...S.presets }; delete rest[name];
+  S = await api("/api/settings", { presets: rest }); renderPresets();
+  msg("presetMsg", `Deleted "${name}"`, "ok");
+};
+$("presetSel").onchange = () => { deleteArmed = null; $("presetDelete").textContent = "Delete"; };
 
 // ---------------- auto credits
 $("seJwt").onchange = (e) => { const v = e.target.value.trim(); if (!v) return; save({ seJwt: v }, "seMsg"); e.target.value = ""; };

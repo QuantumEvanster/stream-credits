@@ -79,6 +79,13 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(json.loads(raw)["seConnected"])
         self.assertNotIn("accessToken", s)
 
+    def test_presets_saved_and_deleted(self):
+        preset = {"credits": "title: Chill", "startSeconds": 42, "track": {"uri": "spotify:track:x"}}
+        _, s = self.post("/api/settings", {"presets": {"Chill": preset}})
+        self.assertEqual(s["presets"]["Chill"]["startSeconds"], 42)
+        _, s = self.post("/api/settings", {"presets": {}})
+        self.assertEqual(s["presets"], {})
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")
