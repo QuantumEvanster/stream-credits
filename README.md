@@ -35,7 +35,7 @@ Double-click **`start.bat`**. The control panel opens at `http://127.0.0.1:8888/
    - Width **1920**, Height **1080** (match your canvas)
    - Tick **Refresh browser when scene becomes active**
    - Tick **Control audio via OBS** (only matters if you use a music file)
-5. In the panel, click **Test OBS connection**. It should say "All good".
+5. In the panel's OBS section, pick your **Main screen** (any scene, like `Main` or `Full Cam`) and click **Fix OBS setup**. It adds that scene to `Outro`, fits it and the credits to your canvas, puts the credits on top, and ticks the browser source settings for you. You can switch main screens any time from the same dropdown, and presets remember which one you picked.
 6. Spotify plays through your PC, so make sure OBS is capturing it (Desktop Audio, or an Application Audio Capture source for Spotify).
 
 ## 5. Roll it
