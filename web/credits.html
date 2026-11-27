@@ -168,7 +168,7 @@ function build(credits, s) {
 
 // ---------------- theme
 function applyTheme(s) {
-  const purple = (s.theme || "purple") === "purple";
+  const purple = (s.theme || "classic") === "purple";
   document.body.classList.toggle("purple", purple);
   if (s.accent) document.documentElement.style.setProperty("--accent", s.accent);
   if (purple) startSparkles(s.accent || "#b388ff");

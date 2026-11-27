@@ -59,7 +59,7 @@ DEFAULT_SETTINGS = {
     "titleHoldSeconds": 5,
     "fadeOutSeconds": 2,
     "fontSize": 46,
-    "theme": "purple",                # "purple" or "classic" (plain black)
+    "theme": "classic",               # credits look: "classic" (plain black) or "purple"
     "accent": "#b388ff",              # glow / heading / photo frame color
     "imageLayout": {},                # photo positions from the panel's layout editor
 }

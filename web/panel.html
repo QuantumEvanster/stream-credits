@@ -175,7 +175,7 @@
       <div><label>Title hold (sec)</label><input id="titleHoldSeconds" type="number" step="0.5"></div>
       <div><label>Fade out (sec)</label><input id="fadeOutSeconds" type="number" step="0.5"></div>
       <div><label>Text size (px at 1080p)</label><input id="fontSize" type="number" step="2"></div>
-      <div><label>Style</label><select id="theme"><option value="purple">Purple glow</option><option value="classic">Classic black</option></select></div>
+      <div><label>Credits style</label><select id="theme"><option value="classic">Classic black</option><option value="purple">Purple glow</option></select></div>
       <div><label>Accent color</label><input id="accent" type="color" style="height:36px;padding:2px"></div>
     </div>
     <div class="msg" id="timingMsg"></div>
@@ -234,7 +234,7 @@ function render() {
   }
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
   $("volume").value = S.volume ?? 100;
-  $("theme").value = S.theme || "purple"; $("accent").value = S.accent || "#b388ff";
+  $("theme").value = S.theme || "classic"; $("accent").value = S.accent || "#b388ff";
   for (const k of ["outroScene", "mainSource", "obsPort", "obsPassword", "speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
     if (document.activeElement !== $(k)) $(k).value = S[k] ?? "";
 }
