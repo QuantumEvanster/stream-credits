@@ -262,9 +262,16 @@ class Handler(BaseHTTPRequestHandler):
         with open(safe, "rb") as f:
             if rng and rng.startswith("bytes="):  # audio seeking needs range support
                 a, _, b = rng[6:].partition("-")
-                start = int(a or 0)
-                end = int(b) if b else size - 1
-                end = min(end, size - 1)
+                if a:
+                    start, end = int(a), min(int(b) if b else size - 1, size - 1)
+                else:  # "bytes=-N" means the last N bytes
+                    start, end = max(0, size - int(b)), size - 1
+                if start >= size or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 f.seek(start)
                 data = f.read(end - start + 1)
                 self.send_response(206)

@@ -26,6 +26,9 @@ class ServerTest(unittest.TestCase):
         for name in ("credits_server.py", "credits.txt"):
             shutil.copy(os.path.join(ROOT, name), cls.tmp)
         shutil.copytree(os.path.join(ROOT, "web"), os.path.join(cls.tmp, "web"))
+        os.makedirs(os.path.join(cls.tmp, "music"))
+        with open(os.path.join(cls.tmp, "music", "song.mp3"), "wb") as f:
+            f.write(bytes(range(256)) * 4)  # 1024 bytes
         cls.port = free_port()
         env = dict(os.environ, CREDITS_PORT=str(cls.port))
         cls.proc = subprocess.Popen([sys.executable, "credits_server.py", "--no-browser"], cwd=cls.tmp, env=env,
@@ -113,6 +116,21 @@ class ServerTest(unittest.TestCase):
             _, raw = self.get("/api/settings")
             s = json.loads(raw)
             self.assertEqual([s[k] for k in keys], [100 + round_] * len(keys))
+
+    def range_get(self, rng):
+        req = urllib.request.Request(self.base + "/music/song.mp3", headers={"Range": rng})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.headers.get("Content-Range"), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Content-Range"), b""
+
+    def test_audio_ranges(self):
+        self.assertEqual(self.range_get("bytes=0-9")[:2], (206, "bytes 0-9/1024"))
+        status, cr, body = self.range_get("bytes=-100")  # last 100 bytes
+        self.assertEqual((status, cr, len(body)), (206, "bytes 924-1023/1024", 100))
+        self.assertEqual(body[0], 924 % 256)
+        self.assertEqual(self.range_get("bytes=5000-")[:2], (416, "bytes */1024"))  # past the end
 
     def test_no_path_escape(self):
         try:
