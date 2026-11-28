@@ -99,6 +99,21 @@ class ServerTest(unittest.TestCase):
         _, raw = self.get("/api/check")
         self.assertTrue(all(c["ok"] for c in json.loads(raw)["checks"]))
 
+    def test_roll_status_and_cancel(self):
+        # The overlay reports progress; the panel cancels; a new roll clears the cancel.
+        self.post("/api/roll", {"state": "rolling", "phase": "start", "endsAt": 123})
+        self.post("/api/roll/cancel", {})
+        _, raw = self.get("/api/roll")
+        self.assertTrue(json.loads(raw)["cancel"])
+        self.post("/api/roll", {"state": "rolling", "phase": "start", "endsAt": 456})
+        _, raw = self.get("/api/roll")
+        r = json.loads(raw)
+        self.assertFalse(r["cancel"])
+        self.assertEqual(r["endsAt"], 456)
+        self.post("/api/roll", {"state": "done", "phase": "Done"})
+        _, r = self.post("/api/roll/cancel", {})
+        self.assertFalse(r["cancel"])  # nothing to cancel once it's done
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")

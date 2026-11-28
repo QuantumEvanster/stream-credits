@@ -68,6 +68,7 @@ DEFAULT_SETTINGS = {
     "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
 
+_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False}  # what the overlay is doing right now
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
@@ -422,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/files":
                 return self._send(200, {"images": list_files(IMAGES, IMAGE_EXT),
                                         "music": list_files(MUSIC, AUDIO_EXT)})
+            if path == "/api/roll":
+                return self._send(200, dict(_roll, now=time.time() * 1000))
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
@@ -516,6 +519,21 @@ class Handler(BaseHTTPRequestHandler):
                 with open(CREDITS_FILE, "w", encoding="utf-8") as f:
                     f.write(body.get("text", ""))
                 return self._send(200, {"ok": True})
+            if path == "/api/roll":
+                # The overlay reports its progress; a new roll clears any old cancel.
+                with _lock:
+                    if body.get("phase") == "start":
+                        _roll["cancel"] = False
+                    for k in ("state", "phase", "endsAt"):
+                        if k in body:
+                            _roll[k] = body[k]
+                return self._send(200, _roll)
+            if path == "/api/roll/cancel":
+                with _lock:
+                    if _roll["state"] == "rolling":
+                        _roll["cancel"] = True
+                        _roll["phase"] = "Cancelling"
+                return self._send(200, _roll)
             if path == "/api/disconnect":
                 with _lock:
                     s = load_settings()
