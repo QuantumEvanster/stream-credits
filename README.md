@@ -1,6 +1,11 @@
 # Stream Credits
 
+Hey all, I saw this format in a Los Pollos meme and thought it would be cool to have in a stream, but there was nothing like it anywhere online. So here it is!
+
 Movie-style outro for OBS: your main screen slides down, the credits ride down with it, photos travel next to the text, a title card stops in the middle, and your song starts at the exact second you pick. Follower and sub names can fill in from StreamElements.
+
+<img width="2880" height="800" alt="Screenshot 2026-11-27 194047" src="https://github.com/user-attachments/assets/729c5342-6cad-4728-a314-e2e96d0ac4bc" />
+
 
 ## What's in the folder
 | File | What it is |
