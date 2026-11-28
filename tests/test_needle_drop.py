@@ -67,6 +67,11 @@ class NeedleDropTest(unittest.TestCase):
                 cs.spotify_play(URI, 106500)
         self.assertEqual(fake.volume, 70)
 
+    def test_reports_where_the_song_is(self):
+        # The overlay uses this to hold the slide until the needle drop.
+        with mock.patch.object(cs, "spotify", FakeSpotify()), mock.patch.object(cs.time, "sleep"):
+            self.assertEqual(cs.spotify_play(URI, 96500), 96500)
+
     def test_no_seek_near_start(self):
         fake = self.run_play(500, FakeSpotify())
         self.assertFalse(any("seek" in c[1] for c in fake.calls))

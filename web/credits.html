@@ -240,8 +240,10 @@ function setupEditor() {
 }
 
 // ---------------- music
+// Starts the song. Resolves once the song reaches the needle drop, so the slide can wait for it.
 async function startMusic(s) {
   if (NOMUSIC || s.musicMode === "none") return;
+  const drop = Number(s.startSeconds) || 0, start = Math.max(0, drop - (Number(s.leadInSeconds) || 0));
   if (s.musicMode === "file") {
     if (!s.file) return showErr("No music file picked");
     const a = $("audio");
@@ -249,14 +251,21 @@ async function startMusic(s) {
     const target = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
     a.volume = 0;
     await new Promise(r => { a.oncanplay = r; a.onerror = r; setTimeout(r, 4000); });
-    a.currentTime = Number(s.startSeconds) || 0;
+    a.currentTime = start;
     try { await a.play(); } catch (e) { return showErr("Audio blocked: " + e.message); }
-    for (let i = 1; i <= 10; i++) { a.volume = target * i / 10; await sleep(80); } // short fade in
+    (async () => { for (let i = 1; i <= 10; i++) { a.volume = target * i / 10; await sleep(80); } })(); // short fade in
+    const giveUp = performance.now() + (drop - start + 5) * 1000;
+    while (a.currentTime < drop - 0.02 && !a.paused && performance.now() < giveUp) await sleep(15);
     return;
   }
+  const asked = performance.now();
   try {
-    const r = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    if (!r.ok) showErr("Spotify: " + ((await r.json()).error || r.status));
+    const r = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startSeconds: start }) });
+    const data = await r.json();
+    if (!r.ok) return showErr("Spotify: " + (data.error || r.status));
+    // progressMs = where Spotify is right now; without it, guess from how long the request took
+    const at = data.progressMs ?? (start * 1000 + (performance.now() - asked));
+    await sleep(Math.max(0, drop * 1000 - at));
   } catch (e) { showErr("Spotify: " + e.message); }
 }
 
@@ -350,7 +359,8 @@ async function run() {
   roll.style.transform = `translateY(${-rollH}px)`;
   roll.style.visibility = "visible";
   await sleep((Number(s.startDelay) || 0) * 1000);
-  startMusic(s);
+  const music = startMusic(s);
+  if ((Number(s.leadInSeconds) || 0) > 0) await music; // build-up: the screen holds still until the drop
 
   const t0 = performance.now();
   await new Promise((done) => {

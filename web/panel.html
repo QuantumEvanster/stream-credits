@@ -148,6 +148,8 @@
         <button id="nudgeBack">−5s</button><button id="nudgeFwd">+5s</button>
         <button id="pauseBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>Stop</button>
       </div>
+      <label for="leadInSeconds">Build-up before the drop (seconds)</label>
+      <div class="row"><input id="leadInSeconds" type="number" min="0" step="1" style="max-width:120px"><span class="sub" id="leadHint"></span></div>
       <label><input type="checkbox" id="pauseAtEnd" style="width:auto"> Stop the music when the credits finish</label>
       <div id="volRow" style="display:none"><label>Volume</label><input type="range" id="volume" min="0" max="100"></div>
     </div>
@@ -298,6 +300,9 @@ function render() {
   }
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
   renderPresets();
+  if (document.activeElement !== $("leadInSeconds")) $("leadInSeconds").value = S.leadInSeconds || 0;
+  const lead = Math.min(S.leadInSeconds || 0, S.startSeconds || 0);
+  $("leadHint").textContent = lead ? `Song starts at ${fmt((S.startSeconds || 0) - lead)}, the drop at ${fmt(S.startSeconds || 0)} hits as the screen slides` : "0 = the screen slides as soon as the music starts";
   $("sePill").textContent = S.seConnected ? "saved" : "not set"; $("sePill").className = "pill " + (S.seConnected ? "ok" : "");
   if (document.activeElement !== $("fallbackHours")) $("fallbackHours").value = S.fallbackHours ?? 6;
   $("volume").value = S.volume ?? 100;
@@ -347,6 +352,7 @@ $("startRange").oninput = (e) => setStart(parseFloat(e.target.value));
 $("startText").onchange = (e) => setStart(parseTime(e.target.value));
 $("nudgeBack").onclick = () => { setStart((S.startSeconds || 0) - 5); $("testBtn").click(); };
 $("nudgeFwd").onclick = () => { setStart((S.startSeconds || 0) + 5); $("testBtn").click(); };
+$("leadInSeconds").oninput = (e) => { save({ leadInSeconds: Math.max(0, parseFloat(e.target.value) || 0) }, "musicMsg"); render(); };
 $("pauseAtEnd").onchange = (e) => save({ pauseAtEnd: e.target.checked });
 $("volume").oninput = (e) => { save({ volume: +e.target.value }); $("filePlayer").volume = e.target.value / 100; };
 
@@ -571,7 +577,7 @@ $("checkBtn").onclick = async () => {
 };
 
 // ---------------- presets
-const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource"];
+const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "leadInSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource"];
 function renderPresets() {
   const names = Object.keys(S.presets || {}).sort(), sel = $("presetSel"), keep = sel.value;
   sel.innerHTML = names.length ? "" : "<option value=''>(no presets yet)</option>";

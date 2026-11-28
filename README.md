@@ -54,6 +54,7 @@ Before you go live, click **Pre-stream check** at the top of the panel. It check
 - Search, click a song, then drag the **Needle drop** slider (or type `1:42`).
 - **Test from needle drop** plays it on Spotify from that second. Use **−5s / +5s** to fine-tune.
 - Spotify is muted while it jumps to your second, then fades back in, so nobody hears the intro.
+- **Build-up before the drop:** set how many seconds of the song play first. The screen holds still during the build-up, and the drop hits right as it starts sliding. For example, needle drop 1:46 with a 10 second build-up starts the song at 1:36. 0 means the screen slides as soon as the music starts.
 - **Stop the music when credits finish** fades and stops it at the end.
 
 ## Editing the credits

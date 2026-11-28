@@ -43,7 +43,8 @@ DEFAULT_SETTINGS = {
     "musicMode": "spotify",          # "spotify", "file", or "none"
     "track": None,                    # {uri, name, artists, art, durationMs}
     "file": "",                       # file name inside /music
-    "startSeconds": 0,                # where the song starts (the needle drop)
+    "startSeconds": 0,                # the needle drop: the part of the song that hits when the screen slides
+    "leadInSeconds": 0,               # build-up: start the song this many seconds before the drop
     "volume": 100,                    # file mode only, 0-100
     "pauseAtEnd": True,               # stop the music when the credits finish
     # OBS
@@ -175,7 +176,7 @@ def spotify_play(uri, start_ms):
     Spotify often ignores position_ms when a new track starts, so after
     starting we watch the player and seek to the needle drop ourselves.
     While that happens the volume is muted, then faded back in, so viewers
-    never hear the intro.
+    never hear the intro. Returns where the song is now (ms), or None.
     """
     start_ms = int(max(0, start_ms))
     volume = None
@@ -197,6 +198,11 @@ def spotify_play(uri, start_ms):
                 except SpotifyError:
                     break
                 time.sleep(0.15)
+    try:
+        _, st = spotify("GET", "/me/player")
+        return (st or {}).get("progress_ms")
+    except SpotifyError:
+        return None
 
 
 def _play_and_seek(uri, start_ms):
@@ -524,8 +530,8 @@ class Handler(BaseHTTPRequestHandler):
                 start = body.get("startSeconds", s.get("startSeconds", 0))
                 if not uri:
                     return self._send(400, {"error": "Pick a song in the panel first."})
-                spotify_play(uri, float(start) * 1000)
-                return self._send(200, {"ok": True})
+                progress = spotify_play(uri, float(start) * 1000)
+                return self._send(200, {"ok": True, "progressMs": progress})
             if path == "/api/pause":
                 spotify("PUT", "/me/player/pause")
                 return self._send(200, {"ok": True})
