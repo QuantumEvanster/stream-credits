@@ -11,3 +11,6 @@ music/*
 __pycache__/
 *.pyc
 .venv/
+
+# Undo history for the credits text (stays on this PC)
+credits_history.json

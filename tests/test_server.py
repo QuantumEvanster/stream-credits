@@ -99,6 +99,61 @@ class ServerTest(unittest.TestCase):
         _, raw = self.get("/api/check")
         self.assertTrue(all(c["ok"] for c in json.loads(raw)["checks"]))
 
+    def test_roll_status_and_cancel(self):
+        # The overlay reports progress; the panel cancels; a new roll clears the cancel.
+        self.post("/api/roll", {"state": "rolling", "phase": "start", "endsAt": 123})
+        self.post("/api/roll/cancel", {})
+        _, raw = self.get("/api/roll")
+        self.assertTrue(json.loads(raw)["cancel"])
+        self.post("/api/roll", {"state": "rolling", "phase": "start", "endsAt": 456})
+        _, raw = self.get("/api/roll")
+        r = json.loads(raw)
+        self.assertFalse(r["cancel"])
+        self.assertEqual(r["endsAt"], 456)
+        self.post("/api/roll", {"state": "done", "phase": "Done"})
+        _, r = self.post("/api/roll/cancel", {})
+        self.assertFalse(r["cancel"])  # nothing to cancel once it's done
+
+    def test_backup_has_no_secrets_and_restores(self):
+        self.post("/api/settings", {"seJwt": "secret-jwt", "obsPassword": "obs-pass", "speed": 123,
+                                    "presets": {"Chill": {"startSeconds": 9}}})
+        self.post("/api/credits", {"text": "title: Backed up"})
+        _, raw = self.get("/api/backup")
+        backup = json.loads(raw)
+        self.assertNotIn("secret-jwt", raw.decode())
+        self.assertNotIn("obs-pass", raw.decode())
+        self.assertEqual(backup["settings"]["speed"], 123)
+        # change things, then restore
+        self.post("/api/settings", {"speed": 50, "presets": {}})
+        self.post("/api/credits", {"text": "title: Changed"})
+        status, _ = self.post("/api/restore", backup)
+        self.assertEqual(status, 200)
+        _, raw = self.get("/api/settings")
+        s = json.loads(raw)
+        self.assertEqual(s["speed"], 123)
+        self.assertIn("Chill", s["presets"])
+        self.assertTrue(s["seConnected"])  # restoring never wipes the JWT already on this PC
+        _, raw = self.get("/api/credits")
+        self.assertIn("Backed up", json.loads(raw)["text"])
+        status, body = self.post("/api/restore", {"something": "else"})
+        self.assertEqual(status, 400)
+
+    def test_credits_undo_history(self):
+        for i in range(13):
+            self.post("/api/credits", {"text": f"Line {i}\ntitle: Version {i}"})
+        _, raw = self.get("/api/credits/history")
+        versions = json.loads(raw)["versions"]
+        self.assertEqual(len(versions), 10)               # only the last 10 are kept
+        self.assertEqual(versions[0]["title"], "Version 11")  # newest first
+        status, body = self.post("/api/credits/restore", {"index": 0})
+        self.assertEqual(status, 200)
+        _, raw = self.get("/api/credits")
+        self.assertIn("Version 11", json.loads(raw)["text"])
+        _, raw = self.get("/api/credits/history")
+        self.assertEqual(json.loads(raw)["versions"][0]["title"], "Version 12")  # undo can be undone
+        status, _ = self.post("/api/credits/restore", {"index": 99})
+        self.assertEqual(status, 400)
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")

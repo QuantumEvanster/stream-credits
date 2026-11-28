@@ -306,7 +306,7 @@ async function setupSlide(s) {
       obs.send("SetSceneItemTransform", { sceneName: s.outroScene, sceneItemId, sceneItemTransform: { positionX: home.x, positionY: y } });
     };
     move(0);
-    return { move };
+    return { move, obs };
   } catch (e) {
     showErr("OBS slide skipped: " + e.message);
     return { move: () => {} };
@@ -322,6 +322,40 @@ async function streamStartedAt(s) {
     const st = await obs.call("GetStreamStatus");
     return st.outputActive ? Date.now() - st.outputDuration : null;
   } catch { return null; } finally { obs.close(); }
+}
+
+// ---------------- roll status and cancel (the panel shows this and can cancel)
+let cancelled = false;
+const LIVE = !PREVIEW && !EDIT;
+function report(state, phase, endsAt) {
+  if (!LIVE) return;
+  fetch("/api/roll", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state, phase, endsAt: endsAt ?? null }) }).catch(() => {});
+}
+async function cancelRoll(s, slide) {
+  if (cancelled) return;
+  cancelled = true;
+  $("fadeout").style.transition = "opacity .3s linear";
+  $("fadeout").style.opacity = 1;
+  $("audio").pause();
+  if (s.musicMode === "spotify") fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+  await sleep(350);
+  slide.move(0);
+  try { // go back to the main screen's scene, if it is one
+    if (slide.obs) {
+      const { scenes } = await slide.obs.call("GetSceneList");
+      if (scenes.some(sc => sc.sceneName === s.mainSource)) await slide.obs.call("SetCurrentProgramScene", { sceneName: s.mainSource });
+    }
+  } catch (e) { showErr("Couldn't switch scenes: " + e.message); }
+  report("cancelled", "Cancelled");
+  document.title = "done";
+}
+function watchForCancel(s, slide) {
+  if (!LIVE) return;
+  const timer = setInterval(async () => {
+    if (cancelled || document.title === "done") return clearInterval(timer);
+    try { if ((await (await fetch("/api/roll")).json()).cancel) { clearInterval(timer); cancelRoll(s, slide); } } catch {}
+  }, 400);
 }
 
 // ---------------- main
@@ -358,9 +392,18 @@ async function run() {
 
   roll.style.transform = `translateY(${-rollH}px)`;
   roll.style.visibility = "visible";
+  const lead = Math.min(Number(s.leadInSeconds) || 0, Number(s.startSeconds) || 0);
+  const hold = Number(s.titleHoldSeconds) || 0, fade = Number(s.fadeOutSeconds) || 0;
+  const motion = Math.max(stopAt / speed, slideDur);
+  const ends = () => Date.now() + (motion + hold + fade) * 1000;
+  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + motion + hold + fade) * 1000);
+  watchForCancel(s, slide);
   await sleep((Number(s.startDelay) || 0) * 1000);
+  if (cancelled) return;
   const music = startMusic(s);
-  if ((Number(s.leadInSeconds) || 0) > 0) await music; // build-up: the screen holds still until the drop
+  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await music; } // the screen holds still until the drop
+  if (cancelled) return;
+  report("rolling", "Credits rolling", ends());
 
   const t0 = performance.now();
   await new Promise((done) => {
@@ -371,19 +414,24 @@ async function run() {
       const frac = Math.min(1, t / slideDur);
       slide.move(frac);
       back.style.height = (frac * 100) + "vh";
-      if (offset >= stopAt && frac >= 1) return done();
+      if (cancelled || (offset >= stopAt && frac >= 1)) return done();
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   });
 
-  await sleep((Number(s.titleHoldSeconds) || 0) * 1000);
-  const fade = Number(s.fadeOutSeconds) || 0;
+  if (cancelled) return;
+  report("rolling", "Title", Date.now() + (hold + fade) * 1000);
+  await sleep(hold * 1000);
+  if (cancelled) return;
+  report("rolling", "Fading out", Date.now() + fade * 1000);
   $("fadeout").style.transition = `opacity ${fade}s linear`;
   $("fadeout").style.opacity = 1;
   stopMusic(s, fade);
   await sleep(fade * 1000 + 200);
+  if (cancelled) return;
   slide.move(0); // screen is black now, so put the main screen back where it started
+  report("done", "Done");
   document.title = "done";
 }
 
