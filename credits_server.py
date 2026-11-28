@@ -33,6 +33,7 @@ IMAGES = os.path.join(ROOT, "images")
 MUSIC = os.path.join(ROOT, "music")
 SETTINGS_FILE = os.path.join(ROOT, "settings.json")
 CREDITS_FILE = os.path.join(ROOT, "credits.txt")
+HISTORY_FILE = os.path.join(ROOT, "credits_history.json")  # the last 10 saved versions, for undo
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 AUDIO_EXT = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
@@ -114,8 +115,7 @@ def restore_backup(data):
                 s[k] = v
         save_settings(s)
     if isinstance(data.get("credits"), str):
-        with open(CREDITS_FILE, "w", encoding="utf-8") as f:
-            f.write(data["credits"])
+        write_credits(data["credits"])
     return s
 
 
@@ -310,6 +310,35 @@ def streamelements_credits(since_ms):
 
 
 # ---------------------------------------------------------------- credits.txt
+def _history():
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def write_credits(text):
+    """Save the credits, keeping the version it replaces (last 10) so a bad edit can be undone."""
+    with _lock:
+        old = read_credits_text()
+        if old.strip() and old != text:
+            hist = [{"time": time.strftime("%Y-%m-%d %H:%M"), "text": old}] + _history()
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(hist[:10], f, indent=1)
+        with open(CREDITS_FILE, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def credits_history():
+    out = []
+    for i, h in enumerate(_history()):
+        lines = [l.strip() for l in h["text"].splitlines() if l.strip() and not l.strip().startswith("//")]
+        title = next((l[6:].strip() for l in lines if l.lower().startswith("title:")), "")
+        out.append({"index": i, "time": h["time"], "lines": len(lines), "title": title or (lines[0] if lines else "")})
+    return out
+
+
 def read_credits_text():
     if os.path.exists(CREDITS_FILE):
         with open(CREDITS_FILE, "r", encoding="utf-8") as f:
@@ -451,6 +480,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "music": list_files(MUSIC, AUDIO_EXT)})
             if path == "/api/roll":
                 return self._send(200, dict(_roll, now=time.time() * 1000))
+            if path == "/api/credits/history":
+                return self._send(200, {"versions": credits_history()})
             if path == "/api/backup":
                 return self._send(200, make_backup())
             if path == "/api/check":
@@ -544,9 +575,15 @@ class Handler(BaseHTTPRequestHandler):
                     save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/credits":
-                with open(CREDITS_FILE, "w", encoding="utf-8") as f:
-                    f.write(body.get("text", ""))
+                write_credits(body.get("text", ""))
                 return self._send(200, {"ok": True})
+            if path == "/api/credits/restore":
+                hist = _history()
+                i = int(body.get("index", -1))
+                if not 0 <= i < len(hist):
+                    return self._send(400, {"error": "That version is gone."})
+                write_credits(hist[i]["text"])  # the current text goes into history, so this can be undone too
+                return self._send(200, {"text": hist[i]["text"]})
             if path == "/api/roll":
                 # The overlay reports its progress; a new roll clears any old cancel.
                 with _lock:

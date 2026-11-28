@@ -138,6 +138,22 @@ class ServerTest(unittest.TestCase):
         status, body = self.post("/api/restore", {"something": "else"})
         self.assertEqual(status, 400)
 
+    def test_credits_undo_history(self):
+        for i in range(13):
+            self.post("/api/credits", {"text": f"Line {i}\ntitle: Version {i}"})
+        _, raw = self.get("/api/credits/history")
+        versions = json.loads(raw)["versions"]
+        self.assertEqual(len(versions), 10)               # only the last 10 are kept
+        self.assertEqual(versions[0]["title"], "Version 11")  # newest first
+        status, body = self.post("/api/credits/restore", {"index": 0})
+        self.assertEqual(status, 200)
+        _, raw = self.get("/api/credits")
+        self.assertIn("Version 11", json.loads(raw)["text"])
+        _, raw = self.get("/api/credits/history")
+        self.assertEqual(json.loads(raw)["versions"][0]["title"], "Version 12")  # undo can be undone
+        status, _ = self.post("/api/credits/restore", {"index": 99})
+        self.assertEqual(status, 400)
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")
