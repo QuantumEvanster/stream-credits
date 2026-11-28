@@ -4,81 +4,100 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stream Credits</title>
+<meta name="description" content="Control panel for Stream Credits: pick the song and needle drop, edit the credits, and roll them in OBS.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-  /* Clean minimal theme (UI UX Pro Max: Minimalism style, flat dark, one accent, 4.5:1 contrast, visible focus) */
-  :root {
-    --bg:#121016; --card:#1a1720; --field:#0e0c12; --line:#2c2736; --line-strong:#3d3649;
-    --text:#f2eef8; --dim:#a59db3; --acc:#8b5cf6; --acc-hover:#7c4ef0; --acc-soft:rgba(139,92,246,.14);
-    --ok:#4ade80; --bad:#f87171; --radius:8px;
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:14px/1.5 Inter, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-  ::selection { background:var(--acc); color:#fff; }
-  header { padding:14px 24px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:var(--bg); position:sticky; top:0; z-index:5; }
-  header h1 { font-size:16px; font-weight:600; margin:0 auto 0 0; display:flex; align-items:center; gap:10px; letter-spacing:-.01em; }
-  header h1 .logo { width:24px; height:24px; border-radius:6px; background:var(--acc); display:inline-flex; align-items:center; justify-content:center; color:#fff; }
-  main { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:16px; padding:24px; max-width:1360px; margin:0 auto; }
-  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
-  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
-  h2 { font-size:14px; font-weight:600; margin:0 0 14px; color:var(--text); }
-  label { display:block; font-size:12px; font-weight:500; color:var(--dim); margin:12px 0 6px; }
-  input, select, textarea { width:100%; min-height:38px; background:var(--field); color:var(--text); border:1px solid var(--line); border-radius:var(--radius); padding:8px 10px; font:inherit; transition: border-color .15s, box-shadow .15s; }
-  input:hover, select:hover, textarea:hover { border-color:var(--line-strong); }
-  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px var(--acc-soft); }
-  textarea { font-family:"JetBrains Mono", Consolas, monospace; font-size:13px; min-height:300px; resize:vertical; line-height:1.6; }
-  button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; background:transparent; color:var(--text); border:1px solid var(--line-strong); border-radius:var(--radius); padding:7px 14px; font:inherit; font-weight:500; cursor:pointer; transition: background .15s, border-color .15s; }
-  button:hover { background:rgba(255,255,255,.05); border-color:#4d4559; }
-  button:active { transform: translateY(1px); }
-  button:focus-visible, .track:focus-visible, .chip:focus-visible, summary:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
-  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
-  button.primary:hover { background:var(--acc-hover); border-color:var(--acc-hover); }
-  button.big { padding:9px 18px; min-height:42px; }
-  .ico { width:16px; height:16px; flex:0 0 auto; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .row > * { flex:1; }
-  .row > button, .row > .pill { flex:0 0 auto; }
-  .pill { font-size:12px; font-weight:500; padding:4px 10px; border-radius:99px; background:rgba(255,255,255,.05); color:var(--dim); display:inline-flex; align-items:center; gap:6px; }
-  .pill::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--dim); }
-  .pill.ok { color:var(--ok); } .pill.ok::before { background:var(--ok); }
-  .pill.bad { color:var(--bad); } .pill.bad::before { background:var(--bad); }
-  .tracks { margin-top:8px; max-height:260px; overflow:auto; }
-  .track { display:flex; gap:12px; align-items:center; padding:8px; border-radius:var(--radius); cursor:pointer; transition: background .15s; }
-  .track:hover { background:rgba(255,255,255,.05); }
-  .track img { width:40px; height:40px; border-radius:6px; object-fit:cover; background:var(--line); }
-  .track .meta { flex:1; min-width:0; } .track .meta div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .sub { color:var(--dim); font-size:12px; }
-  .picked { border:1px solid var(--acc); background:var(--acc-soft); cursor:default; }
-  input[type=range] { padding:0; border:0; min-height:auto; background:transparent; box-shadow:none; accent-color: var(--acc); }
-  .time { font-family:"JetBrains Mono", Consolas, monospace; font-size:18px; font-weight:500; min-width:84px; text-align:center; flex:0 0 auto !important; }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .chip { font-size:12px; padding:4px 10px; border-radius:99px; border:1px solid var(--line-strong); cursor:pointer; transition: border-color .15s, background .15s; }
-  .chip:hover { border-color:var(--acc); background:var(--acc-soft); }
-  .preview { position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:var(--radius); overflow:hidden; margin-top:12px; border:1px solid var(--line); }
-  .preview iframe { position:absolute; inset:0; width:1920px; height:1080px; border:0; transform-origin:0 0; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
-  .msg { font-size:12px; margin-top:8px; min-height:18px; color:var(--dim); }
-  .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
-  details summary { cursor:pointer; color:var(--dim); font-size:12px; margin-top:12px; }
-  code { font-family:"JetBrains Mono", Consolas, monospace; font-size:12px; background:var(--field); padding:1px 6px; border-radius:4px; border:1px solid var(--line); }
-  .span2 { grid-column: 1 / -1; }
-  .timeline { position:relative; height:10px; border-radius:99px; background:var(--line); margin:4px 0 6px; overflow:hidden; }
-  .tl-build { position:absolute; top:0; bottom:0; background:rgba(139,92,246,.45); }
-  .tl-drop { position:absolute; top:-2px; bottom:-2px; width:3px; margin-left:-1px; background:var(--acc); }
-  .tl-legend { display:flex; gap:16px; flex-wrap:wrap; }
-  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
-  .sw.build { background:rgba(139,92,246,.45); } .sw.drop { background:var(--acc); }
-  .checks { list-style:none; margin:0; padding:0; display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:6px 16px; }
-  .checks li { display:flex; gap:10px; align-items:baseline; padding:6px 0; border-bottom:1px solid var(--line); }
-  .checks .dot { width:8px; height:8px; border-radius:50%; flex:0 0 auto; transform:translateY(-1px); background:var(--ok); }
-  .checks li.bad .dot { background:var(--bad); }
-  .checks .detail { color:var(--dim); font-size:12px; }
-  .checks li.bad .detail { color:var(--bad); }
-  @media (max-width: 900px) { .checks { grid-template-columns: minmax(0, 1fr); } }
-  input[type=checkbox] { accent-color: var(--acc); width:16px; height:16px; min-height:auto; vertical-align:-3px; margin-right:6px; }
-  @media (max-width: 700px) { main { padding:12px; } .grid2 { grid-template-columns:1fr; } }
-  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand (black and purple, laid on Rim's system) · redesign: restyle
+ * paper: oklch(9% 0.01 300) · accent: oklch(72% 0.17 303) · display: Atkinson Hyperlegible · body: Atkinson Hyperlegible
+ * nav: kept (top bar) · signature: kept (the needle drop timeline) · states: kept (saved, error, connected, not connected)
+ * axes: dark/grotesk-sans/purple · posture: restrained · contrast: pass · copy: verbatim · v2.0.0 */
+/* Hallmark · waive 38iii · the tile holds an SVG icon and no text · it is the app icon beside the name, not a coloured word in the heading */
+/* Hallmark · dismissed 23 · the accent fill is a 24px icon tile, far under 5% of the viewport */
+/* Hallmark · pre-emit critique: P2 H2 E2 S2 R3 V2 · weakest: R, every section is one weight; a restyle keeps the layout, so the needle drop and the roll button carry the accent and nothing else does */
+:root {
+  --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem;
+  --dur-micro: 120ms; --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --color-paper: oklch(9% 0.01 300); --color-paper-2: oklch(13% 0.014 300); --color-paper-3: oklch(6.5% 0.008 300);
+  --color-ink: oklch(95% 0.008 300); --color-ink-2: oklch(86% 0.014 300); --color-muted: oklch(72% 0.02 300);
+  --color-rule: oklch(27% 0.02 300); --color-rule-2: oklch(19% 0.016 300);
+  --color-accent: oklch(72% 0.17 303); --color-accent-hover: oklch(78% 0.15 303); --color-accent-ink: oklch(12% 0.03 300);
+  --color-accent-soft: oklch(72% 0.17 303 / 0.18); --color-focus: oklch(82% 0.14 303);
+  --color-ok: oklch(80% 0.14 152); --color-bad: oklch(74% 0.16 25);
+  --font-body: "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif; --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --radius: 0; --rule-hair: 1px; --control: 40px;
+  /* the panel's own names, pointed at the tokens */
+  --bg: var(--color-paper); --card: var(--color-paper-2); --field: var(--color-paper-3); --line: var(--color-rule); --line-strong: var(--color-rule);
+  --text: var(--color-ink); --dim: var(--color-muted); --acc: var(--color-accent); --acc-hover: var(--color-accent-hover); --acc-soft: var(--color-accent-soft);
+  --ok: var(--color-ok); --bad: var(--color-bad);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+html { scrollbar-color: var(--color-muted) var(--color-paper); }
+body { caret-color: var(--color-accent); margin: 0; min-height: 100vh; background: var(--color-paper); color: var(--color-ink); font: var(--text-md)/1.55 var(--font-body); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--color-accent-soft); color: var(--color-ink); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+header { padding: var(--space-sm) var(--space-lg); border-bottom: var(--rule-hair) solid var(--color-rule); display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; background: var(--color-paper); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: var(--text-lg); font-weight: 700; margin: 0 auto 0 0; display: flex; align-items: center; gap: var(--space-sm); text-wrap: balance; }
+header h1 .logo { width: 24px; height: 24px; background: var(--color-accent); color: var(--color-accent-ink); display: inline-flex; align-items: center; justify-content: center; }
+main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--rule-hair); background: var(--color-rule); max-width: 1360px; margin: var(--space-lg) auto; border: var(--rule-hair) solid var(--color-rule); }
+@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); margin: 0; border-inline: 0; } }
+section { background: var(--color-paper); color: var(--color-ink); padding: var(--space-lg); min-width: 0; }
+h2 { font-size: var(--text-lg); font-weight: 700; line-height: 1.2; margin: 0 0 var(--space-md); color: var(--color-ink); text-wrap: balance; overflow-wrap: break-word; }
+label { display: block; font-size: var(--text-sm); color: var(--color-muted); margin: var(--space-sm) 0 var(--space-2xs); }
+input, select, textarea { width: 100%; min-height: var(--control); background: var(--color-paper-3); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); border-radius: 0; padding: var(--space-xs) var(--space-sm); font: inherit; transition: border-color var(--dur-micro) var(--ease-out); }
+input:hover, select:hover, textarea:hover { border-color: var(--color-muted); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; border-color: var(--color-focus); }
+input:disabled, select:disabled, textarea:disabled, button:disabled { opacity: 0.5; cursor: not-allowed; }
+textarea { font-family: var(--font-outlier); font-size: var(--text-sm); min-height: 300px; resize: vertical; line-height: 1.6; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: var(--control); background: transparent; color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); border-radius: 0; padding: var(--space-xs) var(--space-md); font: inherit; font-weight: 700; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out); }
+button:hover { background: var(--color-paper-2); border-color: var(--color-muted); }
+button:active { transform: translateY(1px); }
+button.primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
+button.primary:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+button.big { padding: var(--space-xs) var(--space-lg); }
+.ico { width: 16px; height: 16px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.row { display: flex; gap: var(--space-xs); align-items: center; flex-wrap: wrap; }
+.row > * { flex: 1; }
+.row > button, .row > .pill { flex: 0 0 auto; }
+.pill { font-size: var(--text-sm); padding: var(--space-2xs) var(--space-xs); color: var(--color-muted); border: var(--rule-hair) solid var(--color-rule); }
+.pill.ok { color: var(--color-ok); } .pill.bad { color: var(--color-bad); }
+.tracks { margin-top: var(--space-xs); max-height: 260px; overflow: auto; border-top: var(--rule-hair) solid var(--color-rule); }
+.track { display: flex; gap: var(--space-sm); align-items: center; padding: var(--space-xs) 0; cursor: pointer; border-bottom: var(--rule-hair) solid var(--color-rule-2); transition: background-color var(--dur-micro) var(--ease-out); }
+.track:hover { background: var(--color-paper-2); }
+.track img, .track .art { width: 40px; height: 40px; object-fit: cover; background: var(--color-rule); flex: 0 0 auto; }
+.track .meta { flex: 1; min-width: 0; } .track .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { color: var(--color-muted); font-size: var(--text-sm); }
+.picked { background: var(--color-paper-2); border-bottom-color: var(--color-rule); padding: var(--space-sm); cursor: default; }
+input[type=range] { padding: 0; border: 0; min-height: 24px; background: transparent; accent-color: var(--color-accent); }
+.time { font-family: var(--font-outlier); font-variant-numeric: tabular-nums; font-size: var(--text-lg); min-width: 88px; text-align: center; flex: 0 0 auto !important; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); }
+.chip { font-size: var(--text-sm); padding: var(--space-2xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule); cursor: pointer; transition: border-color var(--dur-micro) var(--ease-out); }
+.chip:hover { border-color: var(--color-accent); }
+.preview { position: relative; width: 100%; aspect-ratio: 16/9; background: var(--color-paper-3); overflow: hidden; margin-top: var(--space-sm); border: var(--rule-hair) solid var(--color-rule); }
+.preview iframe { position: absolute; inset: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--space-sm); }
+.msg { font-size: var(--text-sm); margin-top: var(--space-xs); min-height: 20px; color: var(--color-muted); }
+.msg.bad { color: var(--color-bad); } .msg.ok { color: var(--color-ok); }
+details summary { cursor: pointer; color: var(--color-muted); font-size: var(--text-sm); margin-top: var(--space-sm); }
+code { font-family: var(--font-outlier); font-size: var(--text-xs); background: var(--color-paper-3); padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule); }
+.span2 { grid-column: 1 / -1; }
+.timeline { position: relative; height: 12px; background: var(--color-rule-2); margin: var(--space-2xs) 0 var(--space-xs); overflow: hidden; }
+.tl-build { position: absolute; top: 0; bottom: 0; background: var(--color-accent-soft); }
+.tl-drop { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--color-accent); }
+.tl-legend { display: flex; gap: var(--space-md); flex-wrap: wrap; }
+.sw { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-xs); vertical-align: -1px; }
+.sw.build { background: var(--color-accent-soft); } .sw.drop { background: var(--color-accent); }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-md); }
+.checks li { display: flex; gap: var(--space-sm); align-items: baseline; padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule-2); }
+.checks .dot { display: none; }
+.checks .detail { color: var(--color-muted); font-size: var(--text-sm); }
+.checks li.bad strong, .checks li.bad .detail { color: var(--color-bad); }
+@media (max-width: 900px) { .checks { grid-template-columns: minmax(0, 1fr); } }
+input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 16px; min-height: 16px; vertical-align: -3px; margin-right: var(--space-xs); }
+@media (max-width: 700px) { section { padding: var(--space-md); } .grid2 { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; } button:active { transform: none; } }
 </style>
 </head>
 <body>
@@ -113,7 +132,7 @@
 
   <!-- MUSIC -->
   <section>
-    <h2>1 · Music</h2>
+    <h2>Music</h2>
     <div class="row">
       <select id="musicMode">
         <option value="spotify">Spotify (Premium)</option>
@@ -173,7 +192,7 @@
 
   <!-- CREDITS TEXT -->
   <section>
-    <h2>2 · Credits text</h2>
+    <h2>Credits text</h2>
     <textarea id="creditsText" spellcheck="false"></textarea>
     <div class="sub">Your images (click to add to the section your cursor is in). Drop pictures in the <code>images</code> folder, then click Refresh images.</div>
     <div class="chips" id="imageChips"></div>
@@ -214,7 +233,7 @@
 
   <!-- OBS -->
   <section>
-    <h2>3 · OBS</h2>
+    <h2>OBS</h2>
     <div class="grid2">
       <div><label>Outro scene name</label><input id="outroScene"></div>
       <div><label for="mainSource">Main screen (slides down)</label><div class="row"><select id="mainSource"></select><button id="obsScenesRefresh" aria-label="Reload OBS scene list" title="Reload OBS scene list"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button></div></div>
@@ -234,7 +253,7 @@
 
   <!-- TIMING -->
   <section>
-    <h2>4 · Look and timing</h2>
+    <h2>Look and timing</h2>
     <div class="grid2">
       <div><label>Credits speed (px per sec)</label><input id="speed" type="number" step="5"></div>
       <div><label>Main screen slide (sec, 0 = match credits)</label><input id="slideSeconds" type="number" step="0.5"></div>
@@ -250,8 +269,8 @@
 
   <!-- AUTO CREDITS -->
   <section class="span2">
-    <h2>5 · Auto credits (StreamElements)</h2>
-    <div class="sub">Lines like <code>auto: follows</code> become the names from this stream's StreamElements activity feed. While you're live, it uses everything since the stream started; otherwise the last few hours.</div>
+    <h2>Auto credits (StreamElements)</h2>
+    <div class="sub">Lines like <code>auto: follows</code> become the names from this stream’s StreamElements activity feed. While you’re live, it uses everything since the stream started; otherwise the last few hours.</div>
     <div class="grid2">
       <div><label for="seJwt">StreamElements JWT <span id="sePill" class="pill">not set</span></label>
         <input id="seJwt" type="password" autocomplete="off" placeholder="Dashboard, avatar, your channel, copy JWT"></div>
@@ -305,9 +324,9 @@ function render() {
   $("pickedBox").style.display = t ? "" : "none";
   $("volRow").style.display = S.musicMode === "file" ? "" : "none";
   if (t) {
-    $("picked").innerHTML = `${t.art ? `<img src="${t.art}">` : `<img alt="">`}<div class="meta"><div></div><div class="sub"></div></div>`;
+    $("picked").innerHTML = `${t.art ? `<img src="${t.art}" alt="">` : `<span class="art" aria-hidden="true"></span>`}<div class="meta"><div></div><div class="sub"></div></div>`;
     $("picked").querySelector(".meta div").textContent = t.name;
-    $("picked").querySelector(".sub").textContent = t.artists + (t.durationMs ? " · " + fmt(Math.round(t.durationMs / 1000)) : "");
+    $("picked").querySelector(".sub").textContent = t.artists + (t.durationMs ? ", " + fmt(Math.round(t.durationMs / 1000)) : "");
     const dur = S.musicMode === "spotify" ? (t.durationMs || 300000) / 1000 : ($("filePlayer").duration || 600);
     $("startRange").max = Math.floor(dur);
     $("startRange").value = S.startSeconds || 0;
@@ -347,7 +366,7 @@ async function search() {
       const d = document.createElement("div"); d.className = "track";
       d.innerHTML = `<img src="${t.art}"><div class="meta"><div></div><div class="sub"></div></div>`;
       d.querySelector(".meta div").textContent = t.name;
-      d.querySelector(".sub").textContent = t.artists + " · " + fmt(Math.round(t.durationMs / 1000));
+      d.querySelector(".sub").textContent = t.artists + ", " + fmt(Math.round(t.durationMs / 1000));
       d.onclick = () => { save({ track: t, startSeconds: 0 }, "musicMsg"); render(); };
       box.appendChild(d);
     });
