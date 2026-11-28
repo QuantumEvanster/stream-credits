@@ -83,6 +83,13 @@ input[type=range] { padding: 0; border: 0; min-height: 24px; background: transpa
 details summary { cursor: pointer; color: var(--color-muted); font-size: var(--text-sm); margin-top: var(--space-sm); }
 code { font-family: var(--font-outlier); font-size: var(--text-xs); background: var(--color-paper-3); padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule); }
 .span2 { grid-column: 1 / -1; }
+[hidden] { display: none !important; }
+.fold-btn { all: unset; display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); width: 100%; cursor: pointer; }
+.fold-btn::after { content: "Show"; font-size: var(--text-sm); font-weight: 400; color: var(--color-muted); }
+.fold-btn[aria-expanded="true"]::after { content: "Hide"; }
+.fold-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+section[data-fold] h2 { margin: 0; }
+section[data-fold][data-open] h2 { margin-bottom: var(--space-md); }
 .timeline { position: relative; height: 12px; background: var(--color-rule-2); margin: var(--space-2xs) 0 var(--space-xs); overflow: hidden; }
 .tl-build { position: absolute; top: 0; bottom: 0; background: var(--color-accent-soft); }
 .tl-drop { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--color-accent); }
@@ -218,7 +225,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
     </details>
     <div class="row" style="margin-top:10px">
       <button id="saveCredits" class="primary">Save text</button>
-      <select id="histSel" aria-label="Earlier versions of the credits"></select>
+      <select id="histSel" aria-label="Earlier versions of the credits" style="flex:1 1 260px"></select>
       <button id="histRestore">Restore this version</button>
       <button id="previewBtn">Preview below</button>
       <button id="refreshImages"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Refresh images</button>
@@ -234,7 +241,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- PHOTO LAYOUT -->
-  <section class="span2">
+  <section class="span2" data-fold="photos">
     <h2>Photo layout</h2>
     <div class="sub">Drag photos to move them. Scroll on a photo to resize, Shift+scroll to tilt, double-click to reset. Saves automatically. Scroll inside the box to reach other sections.</div>
     <div class="row" style="margin-top:8px"><button id="layoutReload"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Reload editor</button><button id="layoutReset">Reset all photos</button><span></span></div>
@@ -242,7 +249,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- OBS -->
-  <section>
+  <section data-fold="obs">
     <h2>OBS</h2>
     <div class="grid2">
       <div><label>Outro scene name</label><input id="outroScene"></div>
@@ -262,7 +269,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- TIMING -->
-  <section>
+  <section data-fold="look">
     <h2>Look and timing</h2>
     <div class="grid2">
       <div><label>Credits speed (px per sec)</label><input id="speed" type="number" step="5"></div>
@@ -278,7 +285,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- AUTO CREDITS -->
-  <section class="span2">
+  <section class="span2" data-fold="auto">
     <h2>Auto credits (StreamElements)</h2>
     <div class="sub">Lines like <code>auto: follows</code> become the names from this stream’s StreamElements activity feed. While you’re live, it uses everything since the stream started; otherwise the last few hours.</div>
     <div class="grid2">
@@ -595,6 +602,24 @@ $("obsFix").onclick = () => withOBS(async (obs) => {
   msg("obsMsg", await setupOutro(obs, $("mainSource").value), "ok");
 });
 $("obsScenesRefresh").onclick = loadSceneChoices;
+
+// ---------------- set-once sections fold away (closed until you open them; remembered)
+document.querySelectorAll("section[data-fold]").forEach((sec) => {
+  const h2 = sec.querySelector("h2"), key = "sc-fold-" + sec.dataset.fold;
+  const btn = document.createElement("button");
+  btn.className = "fold-btn"; btn.type = "button";
+  btn.append(...h2.childNodes); h2.appendChild(btn);
+  const set = (open) => {
+    btn.setAttribute("aria-expanded", open);
+    sec.toggleAttribute("data-open", open);
+    [...sec.children].forEach((el) => { if (el !== h2) el.hidden = !open; });
+    if (open && sec.dataset.fold === "photos") { fitPreview(); layout(); }
+    try { localStorage.setItem(key, open ? "1" : ""); } catch {}
+  };
+  let open = false; try { open = localStorage.getItem(key) === "1"; } catch {}
+  btn.onclick = () => set(btn.getAttribute("aria-expanded") !== "true");
+  set(open);
+});
 
 // ---------------- credits undo
 async function loadHistory() {
