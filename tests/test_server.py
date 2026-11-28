@@ -114,6 +114,30 @@ class ServerTest(unittest.TestCase):
         _, r = self.post("/api/roll/cancel", {})
         self.assertFalse(r["cancel"])  # nothing to cancel once it's done
 
+    def test_backup_has_no_secrets_and_restores(self):
+        self.post("/api/settings", {"seJwt": "secret-jwt", "obsPassword": "obs-pass", "speed": 123,
+                                    "presets": {"Chill": {"startSeconds": 9}}})
+        self.post("/api/credits", {"text": "title: Backed up"})
+        _, raw = self.get("/api/backup")
+        backup = json.loads(raw)
+        self.assertNotIn("secret-jwt", raw.decode())
+        self.assertNotIn("obs-pass", raw.decode())
+        self.assertEqual(backup["settings"]["speed"], 123)
+        # change things, then restore
+        self.post("/api/settings", {"speed": 50, "presets": {}})
+        self.post("/api/credits", {"text": "title: Changed"})
+        status, _ = self.post("/api/restore", backup)
+        self.assertEqual(status, 200)
+        _, raw = self.get("/api/settings")
+        s = json.loads(raw)
+        self.assertEqual(s["speed"], 123)
+        self.assertIn("Chill", s["presets"])
+        self.assertTrue(s["seConnected"])  # restoring never wipes the JWT already on this PC
+        _, raw = self.get("/api/credits")
+        self.assertIn("Backed up", json.loads(raw)["text"])
+        status, body = self.post("/api/restore", {"something": "else"})
+        self.assertEqual(status, 400)
+
     def test_unknown_settings_ignored(self):
         self.post("/api/settings", {"refreshToken": "hacked"})
         _, raw = self.get("/api/settings")

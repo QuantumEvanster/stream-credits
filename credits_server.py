@@ -93,6 +93,32 @@ def save_settings(data):
         os.replace(tmp, SETTINGS_FILE)
 
 
+# Never put these in a backup file: logins, keys and this PC's OBS position.
+BACKUP_SKIP = ("refreshToken", "accessToken", "tokenExpires", "seJwt", "obsPassword", "mainHome")
+
+
+def make_backup():
+    s = load_settings()
+    return {"app": "stream-credits", "version": 1, "exported": time.strftime("%Y-%m-%d %H:%M"),
+            "settings": {k: v for k, v in s.items() if k in DEFAULT_SETTINGS and k not in BACKUP_SKIP},
+            "credits": read_credits_text()}
+
+
+def restore_backup(data):
+    if not isinstance(data, dict) or data.get("app") != "stream-credits":
+        raise ValueError("That file isn't a Stream Credits backup.")
+    with _lock:
+        s = load_settings()
+        for k, v in (data.get("settings") or {}).items():
+            if k in DEFAULT_SETTINGS and k not in BACKUP_SKIP:
+                s[k] = v
+        save_settings(s)
+    if isinstance(data.get("credits"), str):
+        with open(CREDITS_FILE, "w", encoding="utf-8") as f:
+            f.write(data["credits"])
+    return s
+
+
 def public_settings(s):
     """Settings safe to send to the pages (no tokens)."""
     out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires", "seJwt")}
@@ -425,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "music": list_files(MUSIC, AUDIO_EXT)})
             if path == "/api/roll":
                 return self._send(200, dict(_roll, now=time.time() * 1000))
+            if path == "/api/backup":
+                return self._send(200, make_backup())
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
@@ -528,6 +556,11 @@ class Handler(BaseHTTPRequestHandler):
                         if k in body:
                             _roll[k] = body[k]
                 return self._send(200, _roll)
+            if path == "/api/restore":
+                try:
+                    return self._send(200, public_settings(restore_backup(body)))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
             if path == "/api/roll/cancel":
                 with _lock:
                     if _roll["state"] == "rolling":

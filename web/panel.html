@@ -128,6 +128,12 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       <button id="presetSave" class="primary">Save current as preset</button>
       <button id="presetDelete">Delete</button>
     </div>
+    <div class="row" style="margin-top:8px">
+      <button id="backupBtn">Back up my setup</button>
+      <button id="restoreBtn">Restore from a backup</button>
+      <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+    </div>
+    <div class="sub" style="margin-top:6px">A backup file has your presets, credits and settings, but never your Spotify login, StreamElements JWT or OBS password. Photos and music stay in their folders.</div>
     <div class="sub" style="margin-top:6px">A preset keeps the song, needle drop, credits text and photo layout together, so you can switch with one click.</div>
     <div class="msg" id="presetMsg"></div>
   </section>
@@ -587,6 +593,27 @@ $("obsFix").onclick = () => withOBS(async (obs) => {
   msg("obsMsg", await setupOutro(obs, $("mainSource").value), "ok");
 });
 $("obsScenesRefresh").onclick = loadSceneChoices;
+
+// ---------------- backup and restore
+$("backupBtn").onclick = async () => {
+  const data = await api("/api/backup");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = `stream-credits-backup-${data.exported.slice(0, 10)}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  msg("presetMsg", "Backup downloaded", "ok");
+};
+$("restoreBtn").onclick = () => $("restoreFile").click();
+$("restoreFile").onchange = async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    S = await api("/api/restore", JSON.parse(await file.text()));
+    $("creditsText").value = (await api("/api/credits")).text;
+    render(); await loadFiles(); preview(); layout(); loadSceneChoices();
+    msg("presetMsg", "Restored from " + file.name, "ok");
+  } catch (err) { msg("presetMsg", err.message.includes("JSON") ? "That file isn't a Stream Credits backup." : err.message, "bad"); }
+  e.target.value = "";
+};
 
 // ---------------- roll status and cancel
 async function pollRoll() {
