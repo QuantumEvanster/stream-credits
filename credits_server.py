@@ -33,6 +33,7 @@ IMAGES = os.path.join(ROOT, "images")
 MUSIC = os.path.join(ROOT, "music")
 SETTINGS_FILE = os.path.join(ROOT, "settings.json")
 CREDITS_FILE = os.path.join(ROOT, "credits.txt")
+HISTORY_FILE = os.path.join(ROOT, "credits_history.json")  # the last 10 saved versions, for undo
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 AUDIO_EXT = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
@@ -43,7 +44,8 @@ DEFAULT_SETTINGS = {
     "musicMode": "spotify",          # "spotify", "file", or "none"
     "track": None,                    # {uri, name, artists, art, durationMs}
     "file": "",                       # file name inside /music
-    "startSeconds": 0,                # where the song starts (the needle drop)
+    "startSeconds": 0,                # the needle drop: the part of the song that hits when the screen slides
+    "leadInSeconds": 0,               # build-up: start the song this many seconds before the drop
     "volume": 100,                    # file mode only, 0-100
     "pauseAtEnd": True,               # stop the music when the credits finish
     # OBS
@@ -62,8 +64,12 @@ DEFAULT_SETTINGS = {
     "theme": "classic",               # credits look: "classic" (plain black) or "purple"
     "accent": "#b388ff",              # glow / heading / photo frame color
     "imageLayout": {},                # photo positions from the panel's layout editor
+    "seJwt": "",                      # StreamElements JWT for "auto:" lines (secret, never sent to the pages)
+    "fallbackHours": 6,               # not live: "auto:" lines use the last N hours of activity
+    "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
 
+_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False}  # what the overlay is doing right now
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
@@ -88,10 +94,36 @@ def save_settings(data):
         os.replace(tmp, SETTINGS_FILE)
 
 
+# Never put these in a backup file: logins, keys and this PC's OBS position.
+BACKUP_SKIP = ("refreshToken", "accessToken", "tokenExpires", "seJwt", "obsPassword", "mainHome")
+
+
+def make_backup():
+    s = load_settings()
+    return {"app": "stream-credits", "version": 1, "exported": time.strftime("%Y-%m-%d %H:%M"),
+            "settings": {k: v for k, v in s.items() if k in DEFAULT_SETTINGS and k not in BACKUP_SKIP},
+            "credits": read_credits_text()}
+
+
+def restore_backup(data):
+    if not isinstance(data, dict) or data.get("app") != "stream-credits":
+        raise ValueError("That file isn't a Stream Credits backup.")
+    with _lock:
+        s = load_settings()
+        for k, v in (data.get("settings") or {}).items():
+            if k in DEFAULT_SETTINGS and k not in BACKUP_SKIP:
+                s[k] = v
+        save_settings(s)
+    if isinstance(data.get("credits"), str):
+        write_credits(data["credits"])
+    return s
+
+
 def public_settings(s):
     """Settings safe to send to the pages (no tokens)."""
-    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires")}
+    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires", "seJwt")}
     out["spotifyConnected"] = bool(s.get("refreshToken"))
+    out["seConnected"] = bool(s.get("seJwt"))
     return out
 
 
@@ -170,8 +202,37 @@ def spotify_play(uri, start_ms):
 
     Spotify often ignores position_ms when a new track starts, so after
     starting we watch the player and seek to the needle drop ourselves.
+    While that happens the volume is muted, then faded back in, so viewers
+    never hear the intro. Returns where the song is now (ms), or None.
     """
     start_ms = int(max(0, start_ms))
+    volume = None
+    if start_ms >= 1500:
+        try:
+            _, st = spotify("GET", "/me/player")
+            volume = ((st or {}).get("device") or {}).get("volume_percent")
+            if volume:
+                spotify("PUT", "/me/player/volume?volume_percent=0")
+        except SpotifyError:
+            volume = None  # some devices don't allow volume control; just skip the mute
+    try:
+        _play_and_seek(uri, start_ms)
+    finally:
+        if volume:
+            for v in (20, 40, 60, 80, 100):
+                try:
+                    spotify("PUT", f"/me/player/volume?volume_percent={round(volume * v / 100)}")
+                except SpotifyError:
+                    break
+                time.sleep(0.15)
+    try:
+        _, st = spotify("GET", "/me/player")
+        return (st or {}).get("progress_ms")
+    except SpotifyError:
+        return None
+
+
+def _play_and_seek(uri, start_ms):
     body = {"uris": [uri], "position_ms": start_ms}
     device_q = ""
     try:
@@ -216,12 +277,112 @@ def spotify_play(uri, start_ms):
             pass
 
 
+# ---------------------------------------------------------------- StreamElements
+SE_API = "https://api.streamelements.com/kappa/v2"
+# StreamElements activity type -> list name used by "auto:" lines
+SE_LISTS = {"follow": "follows", "subscriber": "subs", "cheer": "cheers", "raid": "raided",
+            "tip": "tips", "redemption": "rewardredemptions"}
+
+
+def streamelements_credits(since_ms):
+    """Names from your StreamElements activity feed since since_ms, oldest first."""
+    jwt = load_settings().get("seJwt")
+    if not jwt:
+        raise SpotifyError(400, "Paste your StreamElements JWT in the panel first.")
+    headers = {"Authorization": "Bearer " + jwt, "Accept": "application/json"}
+    _, me = _http("GET", SE_API + "/channels/me", headers=headers)
+    query = [("after", int(since_ms)), ("before", int(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
+    query += [("types", t) for t in SE_LISTS]
+    _, acts = _http("GET", f"{SE_API}/activities/{me['_id']}?{urllib.parse.urlencode(query)}", headers=headers)
+    if isinstance(acts, dict):
+        acts = acts.get("docs", [])
+    events = {name: [] for name in SE_LISTS.values()}
+    events["gifts"] = []
+    for a in sorted(acts, key=lambda a: a.get("createdAt", "")):
+        d = a.get("data") or {}
+        name = d.get("displayName") or d.get("username")
+        kind = SE_LISTS.get(a.get("type"))
+        if name and kind:
+            events[kind].append(name)
+        if a.get("type") == "subscriber" and d.get("gifted") and d.get("sender"):
+            events["gifts"].append(d["sender"])
+    return {"events": events}
+
+
 # ---------------------------------------------------------------- credits.txt
+def _history():
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def write_credits(text):
+    """Save the credits, keeping the version it replaces (last 10) so a bad edit can be undone."""
+    with _lock:
+        old = read_credits_text()
+        if old.strip() and old != text:
+            hist = [{"time": time.strftime("%Y-%m-%d %H:%M"), "text": old}] + _history()
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(hist[:10], f, indent=1)
+        with open(CREDITS_FILE, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def credits_history():
+    out = []
+    for i, h in enumerate(_history()):
+        lines = [l.strip() for l in h["text"].splitlines() if l.strip() and not l.strip().startswith("//")]
+        title = next((l[6:].strip() for l in lines if l.lower().startswith("title:")), "")
+        out.append({"index": i, "time": h["time"], "lines": len(lines), "title": title or (lines[0] if lines else "")})
+    return out
+
+
 def read_credits_text():
     if os.path.exists(CREDITS_FILE):
         with open(CREDITS_FILE, "r", encoding="utf-8") as f:
             return f.read()
     return ""
+
+
+# ---------------------------------------------------------------- pre-stream check
+def prestream_check():
+    """Everything the server can check before going live. OBS is checked by the panel itself."""
+    s, out = load_settings(), []
+
+    def add(name, ok, detail):
+        out.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    mode = s.get("musicMode")
+    if mode == "spotify":
+        track = s.get("track") or {}
+        add("Song picked", track.get("uri"), track.get("name") or "Pick a song in Music")
+        try:
+            _, dev = spotify("GET", "/me/player/devices")
+            names = [d.get("name") for d in dev.get("devices", [])]
+            add("Spotify ready", names, ", ".join(names) or "Open the Spotify app on this PC and play anything once")
+        except SpotifyError as e:
+            add("Spotify ready", False, e.message)
+    elif mode == "file":
+        add("Music file", s.get("file") and os.path.isfile(os.path.join(MUSIC, s["file"])),
+            s.get("file") or "Pick a file in Music")
+
+    lines = [l.strip() for l in read_credits_text().splitlines()]
+    title = next((l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("title:")), "")
+    add("Credits title", title, title or "Add a line like  title: Evan: The Stream")
+    images = [i.strip() for l in lines if l.lower().startswith(("image:", "images:"))
+              for i in l.split(":", 1)[1].split(",") if i.strip()]
+    missing = [i for i in images if not os.path.isfile(os.path.join(IMAGES, i))]
+    if images:
+        add("Credits photos", not missing, "Missing: " + ", ".join(missing) if missing else f"{len(images)} found")
+    if any(l.lower().startswith("auto:") for l in lines):
+        try:
+            feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
+            add("StreamElements", True, f"{sum(len(v) for v in feed['events'].values())} recent events")
+        except SpotifyError as e:
+            add("StreamElements", False, e.message)
+    return out
 
 
 # ---------------------------------------------------------------- web server
@@ -317,6 +478,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/files":
                 return self._send(200, {"images": list_files(IMAGES, IMAGE_EXT),
                                         "music": list_files(MUSIC, AUDIO_EXT)})
+            if path == "/api/roll":
+                return self._send(200, dict(_roll, now=time.time() * 1000))
+            if path == "/api/credits/history":
+                return self._send(200, {"versions": credits_history()})
+            if path == "/api/backup":
+                return self._send(200, make_backup())
+            if path == "/api/check":
+                return self._send(200, {"checks": prestream_check()})
+            if path == "/api/streamelements":
+                hours = float(load_settings().get("fallbackHours") or 6)
+                since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])
+                return self._send(200, streamelements_credits(since))
             if path == "/api/search":
                 term = (q.get("q") or [""])[0].strip()
                 if not term:
@@ -402,9 +575,35 @@ class Handler(BaseHTTPRequestHandler):
                     save_settings(s)
                 return self._send(200, public_settings(s))
             if path == "/api/credits":
-                with open(CREDITS_FILE, "w", encoding="utf-8") as f:
-                    f.write(body.get("text", ""))
+                write_credits(body.get("text", ""))
                 return self._send(200, {"ok": True})
+            if path == "/api/credits/restore":
+                hist = _history()
+                i = int(body.get("index", -1))
+                if not 0 <= i < len(hist):
+                    return self._send(400, {"error": "That version is gone."})
+                write_credits(hist[i]["text"])  # the current text goes into history, so this can be undone too
+                return self._send(200, {"text": hist[i]["text"]})
+            if path == "/api/roll":
+                # The overlay reports its progress; a new roll clears any old cancel.
+                with _lock:
+                    if body.get("phase") == "start":
+                        _roll["cancel"] = False
+                    for k in ("state", "phase", "endsAt"):
+                        if k in body:
+                            _roll[k] = body[k]
+                return self._send(200, _roll)
+            if path == "/api/restore":
+                try:
+                    return self._send(200, public_settings(restore_backup(body)))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+            if path == "/api/roll/cancel":
+                with _lock:
+                    if _roll["state"] == "rolling":
+                        _roll["cancel"] = True
+                        _roll["phase"] = "Cancelling"
+                return self._send(200, _roll)
             if path == "/api/disconnect":
                 with _lock:
                     s = load_settings()
@@ -419,8 +618,8 @@ class Handler(BaseHTTPRequestHandler):
                 start = body.get("startSeconds", s.get("startSeconds", 0))
                 if not uri:
                     return self._send(400, {"error": "Pick a song in the panel first."})
-                spotify_play(uri, float(start) * 1000)
-                return self._send(200, {"ok": True})
+                progress = spotify_play(uri, float(start) * 1000)
+                return self._send(200, {"ok": True, "progressMs": progress})
             if path == "/api/pause":
                 spotify("PUT", "/me/player/pause")
                 return self._send(200, {"ok": True})

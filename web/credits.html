@@ -240,21 +240,32 @@ function setupEditor() {
 }
 
 // ---------------- music
+// Starts the song. Resolves once the song reaches the needle drop, so the slide can wait for it.
 async function startMusic(s) {
   if (NOMUSIC || s.musicMode === "none") return;
+  const drop = Number(s.startSeconds) || 0, start = Math.max(0, drop - (Number(s.leadInSeconds) || 0));
   if (s.musicMode === "file") {
     if (!s.file) return showErr("No music file picked");
     const a = $("audio");
     a.src = "/music/" + encodeURIComponent(s.file);
-    a.volume = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
+    const target = Math.max(0, Math.min(1, (s.volume ?? 100) / 100));
+    a.volume = 0;
     await new Promise(r => { a.oncanplay = r; a.onerror = r; setTimeout(r, 4000); });
-    a.currentTime = Number(s.startSeconds) || 0;
-    try { await a.play(); } catch (e) { showErr("Audio blocked: " + e.message); }
+    a.currentTime = start;
+    try { await a.play(); } catch (e) { return showErr("Audio blocked: " + e.message); }
+    (async () => { for (let i = 1; i <= 10; i++) { a.volume = target * i / 10; await sleep(80); } })(); // short fade in
+    const giveUp = performance.now() + (drop - start + 5) * 1000;
+    while (a.currentTime < drop - 0.02 && !a.paused && performance.now() < giveUp) await sleep(15);
     return;
   }
+  const asked = performance.now();
   try {
-    const r = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    if (!r.ok) showErr("Spotify: " + ((await r.json()).error || r.status));
+    const r = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startSeconds: start }) });
+    const data = await r.json();
+    if (!r.ok) return showErr("Spotify: " + (data.error || r.status));
+    // progressMs = where Spotify is right now; without it, guess from how long the request took
+    const at = data.progressMs ?? (start * 1000 + (performance.now() - asked));
+    await sleep(Math.max(0, drop * 1000 - at));
   } catch (e) { showErr("Spotify: " + e.message); }
 }
 
@@ -295,11 +306,56 @@ async function setupSlide(s) {
       obs.send("SetSceneItemTransform", { sceneName: s.outroScene, sceneItemId, sceneItemTransform: { positionX: home.x, positionY: y } });
     };
     move(0);
-    return { move };
+    return { move, obs };
   } catch (e) {
     showErr("OBS slide skipped: " + e.message);
     return { move: () => {} };
   }
+}
+
+// When the OBS stream started (ms), so "auto:" lines only list this stream. null when not live.
+async function streamStartedAt(s) {
+  if (PREVIEW || EDIT) return null;
+  const obs = new OBS();
+  try {
+    await obs.connect(s.obsPort || 4455, s.obsPassword || "");
+    const st = await obs.call("GetStreamStatus");
+    return st.outputActive ? Date.now() - st.outputDuration : null;
+  } catch { return null; } finally { obs.close(); }
+}
+
+// ---------------- roll status and cancel (the panel shows this and can cancel)
+let cancelled = false;
+const LIVE = !PREVIEW && !EDIT;
+function report(state, phase, endsAt) {
+  if (!LIVE) return;
+  fetch("/api/roll", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state, phase, endsAt: endsAt ?? null }) }).catch(() => {});
+}
+async function cancelRoll(s, slide) {
+  if (cancelled) return;
+  cancelled = true;
+  $("fadeout").style.transition = "opacity .3s linear";
+  $("fadeout").style.opacity = 1;
+  $("audio").pause();
+  if (s.musicMode === "spotify") fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+  await sleep(350);
+  slide.move(0);
+  try { // go back to the main screen's scene, if it is one
+    if (slide.obs) {
+      const { scenes } = await slide.obs.call("GetSceneList");
+      if (scenes.some(sc => sc.sceneName === s.mainSource)) await slide.obs.call("SetCurrentProgramScene", { sceneName: s.mainSource });
+    }
+  } catch (e) { showErr("Couldn't switch scenes: " + e.message); }
+  report("cancelled", "Cancelled");
+  document.title = "done";
+}
+function watchForCancel(s, slide) {
+  if (!LIVE) return;
+  const timer = setInterval(async () => {
+    if (cancelled || document.title === "done") return clearInterval(timer);
+    try { if ((await (await fetch("/api/roll")).json()).cancel) { clearInterval(timer); cancelRoll(s, slide); } } catch {}
+  }, 400);
 }
 
 // ---------------- main
@@ -310,7 +366,14 @@ async function run() {
   ]);
   LAYOUT = s.imageLayout || {};
   applyTheme(s);
-  const credits = parseCredits(c.text);
+  let text = c.text;
+  if (hasAutoLines(text)) {
+    let feed = null;
+    try { feed = await getAutoCredits(await streamStartedAt(s)); }
+    catch (e) { showErr("Auto credits: " + e.message); }
+    text = expandAuto(text, feed, PREVIEW || EDIT);
+  }
+  const credits = parseCredits(text);
   const titleWrap = build(credits, s);
   if (EDIT) { document.body.classList.add("edit"); await waitForImages(); setupEditor(); return; }
 
@@ -329,8 +392,18 @@ async function run() {
 
   roll.style.transform = `translateY(${-rollH}px)`;
   roll.style.visibility = "visible";
+  const lead = Math.min(Number(s.leadInSeconds) || 0, Number(s.startSeconds) || 0);
+  const hold = Number(s.titleHoldSeconds) || 0, fade = Number(s.fadeOutSeconds) || 0;
+  const motion = Math.max(stopAt / speed, slideDur);
+  const ends = () => Date.now() + (motion + hold + fade) * 1000;
+  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + motion + hold + fade) * 1000);
+  watchForCancel(s, slide);
   await sleep((Number(s.startDelay) || 0) * 1000);
-  startMusic(s);
+  if (cancelled) return;
+  const music = startMusic(s);
+  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await music; } // the screen holds still until the drop
+  if (cancelled) return;
+  report("rolling", "Credits rolling", ends());
 
   const t0 = performance.now();
   await new Promise((done) => {
@@ -341,17 +414,24 @@ async function run() {
       const frac = Math.min(1, t / slideDur);
       slide.move(frac);
       back.style.height = (frac * 100) + "vh";
-      if (offset >= stopAt && frac >= 1) return done();
+      if (cancelled || (offset >= stopAt && frac >= 1)) return done();
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   });
 
-  await sleep((Number(s.titleHoldSeconds) || 0) * 1000);
-  const fade = Number(s.fadeOutSeconds) || 0;
+  if (cancelled) return;
+  report("rolling", "Title", Date.now() + (hold + fade) * 1000);
+  await sleep(hold * 1000);
+  if (cancelled) return;
+  report("rolling", "Fading out", Date.now() + fade * 1000);
   $("fadeout").style.transition = `opacity ${fade}s linear`;
   $("fadeout").style.opacity = 1;
   stopMusic(s, fade);
+  await sleep(fade * 1000 + 200);
+  if (cancelled) return;
+  slide.move(0); // screen is black now, so put the main screen back where it started
+  report("done", "Done");
   document.title = "done";
 }
 
