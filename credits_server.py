@@ -498,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
-                hours = float(load_settings().get("fallbackHours") or 6)
+                hours = min(720, float(load_settings().get("fallbackHours") or 6))
                 since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])
                 return self._send(200, streamelements_credits(since))
             if path == "/api/search":
