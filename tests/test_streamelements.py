@@ -41,7 +41,7 @@ class StreamElementsTest(unittest.TestCase):
         _, calls = self.fetch({"docs": FEED})  # v3-style response shape works too
         url, headers = calls[1]
         self.assertIn("/activities/chan123?", url)
-        self.assertIn("after=1700000000000", url)
+        self.assertIn("after=2023-11-14T22%3A13%3A20Z", url)  # ISO date, which StreamElements requires
         self.assertEqual(headers["Authorization"], "Bearer secret-jwt")
 
     def test_needs_a_jwt(self):
