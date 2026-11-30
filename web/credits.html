@@ -56,6 +56,8 @@
   .title { font-weight: 700; font-size: 1.5em; text-shadow: 0 .15em .5em rgba(0,0,0,.9); }
   body.purple .title { text-shadow: none; }
   .subtitle { font-weight: 500; opacity: .75; margin-top: .5em; }
+  #endimg { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4;
+             transform: translateY(-100%); visibility: hidden; transition: transform 1.2s cubic-bezier(.2,.7,.2,1); }
   #fadeout { position: fixed; inset: 0; background: #000; opacity: 0; z-index: 5; pointer-events: none; }
   #err { position: fixed; left: 1vh; bottom: 1vh; z-index: 9; font: 1.6vh monospace; color: #f88;
     background: rgba(0,0,0,.7); padding: .4vh .8vh; display: none; white-space: pre; }
@@ -79,6 +81,7 @@
 <div id="fakecam">MAIN SCREEN (preview)</div>
 <div id="backdrop"><div class="sky"></div><canvas id="sparkles"></canvas></div>
 <div id="roll"></div>
+<img id="endimg" alt="">
 <div id="fadeout"></div>
 <div id="help">Drag photos to move · Scroll on a photo to resize · Shift+scroll to tilt · Double-click to reset<span id="saved">saved ✓</span></div>
 <div id="err"></div>
@@ -97,6 +100,7 @@ let LAYOUT = {};
 function showErr(msg) {
   console.warn(msg);
   if (PREVIEW || params.has("debug")) { const e = $("err"); e.style.display = "block"; e.textContent += msg + "\n"; }
+  if (!PREVIEW && !EDIT) fetch("/api/roll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problem: msg }) }).catch(() => {});
 }
 
 // Default collage spots: x in vw from center, y in vh from the section top, h = height in vh, r = tilt
@@ -270,7 +274,7 @@ async function startMusic(s) {
 }
 
 async function stopMusic(s, seconds) {
-  if (NOMUSIC || !s.pauseAtEnd) return;
+  if (NOMUSIC || (!s.pauseAtEnd && !(Number(s.endAtSeconds) > 0))) return; // "Outro ends at" always stops it
   if (s.musicMode === "file") {
     const a = $("audio"), v0 = a.volume, steps = 30;
     for (let i = 1; i <= steps; i++) { a.volume = v0 * (1 - i / steps); await sleep(seconds * 1000 / steps); }
@@ -395,17 +399,26 @@ async function run() {
   const lead = Math.min(Number(s.leadInSeconds) || 0, Number(s.startSeconds) || 0);
   const hold = Number(s.titleHoldSeconds) || 0, fade = Number(s.fadeOutSeconds) || 0;
   const motion = Math.max(stopAt / speed, slideDur);
-  const ends = () => Date.now() + (motion + hold + fade) * 1000;
-  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + motion + hold + fade) * 1000);
+  // The end: "Outro ends at" (seconds after the drop) cuts the credits off if they're still going.
+  // Then the end image comes down for a moment if one is picked, otherwise straight to black.
+  const drop = Number(s.startSeconds) || 0, endAt = Number(s.endAtSeconds) || 0;
+  const cut = endAt > drop ? endAt - drop : null, creditsDone = motion + hold;
+  const endImg = s.endImage || "", imgHold = hold || 3;
+  if (endImg) $("endimg").src = "/images/" + encodeURIComponent(endImg);
+  const afterDrop = cut === null ? creditsDone + (endImg ? imgHold : 0)
+                  : cut < creditsDone ? cut + (endImg ? imgHold : 0) : cut;
+  const ends = () => Date.now() + (afterDrop + fade) * 1000;
+  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + afterDrop + fade) * 1000);
   watchForCancel(s, slide);
   await sleep((Number(s.startDelay) || 0) * 1000);
   if (cancelled) return;
   const music = startMusic(s);
-  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await music; } // the screen holds still until the drop
+  // The screen holds still until the drop. At least the build-up time, even if Spotify answers early or fails.
+  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await Promise.all([music, sleep(lead * 1000)]); }
   if (cancelled) return;
   report("rolling", "Credits rolling", ends());
 
-  const t0 = performance.now();
+  const t0 = performance.now(), dropWall = Date.now(); // the real drop: the end time counts from here
   await new Promise((done) => {
     function frame(now) {
       const t = Math.max(0, (now - t0) / 1000);
@@ -414,15 +427,27 @@ async function run() {
       const frac = Math.min(1, t / slideDur);
       slide.move(frac);
       back.style.height = (frac * 100) + "vh";
-      if (cancelled || (offset >= stopAt && frac >= 1)) return done();
+      if (cancelled || (offset >= stopAt && frac >= 1) || (cut !== null && Date.now() - dropWall >= cut * 1000)) return done();
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   });
 
   if (cancelled) return;
-  report("rolling", "Title", Date.now() + (hold + fade) * 1000);
-  await sleep(hold * 1000);
+  const untilCut = () => cut === null ? Infinity : dropWall + cut * 1000 - Date.now();
+  if (untilCut() > 0) { // credits finished on their own: hold the title (unless the end time comes first)
+    report("rolling", "Title", Date.now() + (hold + fade) * 1000);
+    await sleep(Math.min(hold * 1000, untilCut()));
+    if (cancelled) return;
+  }
+  if (endImg) {
+    const el = $("endimg"); el.style.visibility = "visible"; el.getBoundingClientRect(); el.style.transform = "translateY(0)";
+    const stay = untilCut() > 0 && cut !== null ? untilCut() : imgHold * 1000; // until the end time, or a moment if we're already there
+    report("rolling", "End image", Date.now() + stay + fade * 1000);
+    await sleep(stay);
+  } else if (untilCut() > 0 && cut !== null) {
+    await sleep(untilCut()); // title stays up until the end time
+  }
   if (cancelled) return;
   report("rolling", "Fading out", Date.now() + fade * 1000);
   $("fadeout").style.transition = `opacity ${fade}s linear`;

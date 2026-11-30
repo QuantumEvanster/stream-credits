@@ -103,6 +103,10 @@ Panel → **Photo layout**: drag a photo to move it, scroll on it to resize, Shi
 ## While it rolls
 The panel's top bar shows what's happening, like "Credits rolling, 0:24 left". **Cancel roll** fades to black, stops the music, puts your main screen back and switches OBS to your main screen's scene. It works even if you started the roll from a Stream Deck.
 
+## Ending the outro
+- **Outro ends at** (Main tab, under the needle drop): the song time when the screen fades to black and the music stops. Leave it empty to end when the credits finish. The striped part of the song timeline is what gets cut.
+- **End image** (Look and timing tab): a picture from the `images` folder that slides in after the credits and stays until the outro ends.
+
 ## Undo and backups
 - **Undo credits:** every save keeps the version it replaced (the last 10). Pick one next to **Save text** and click **Restore this version**.
 - **Back up my setup** (in Presets) downloads your presets, credits and settings as a file. **Restore from a backup** loads one, on this PC or a new one. Backups never include your Spotify login, StreamElements JWT or OBS password, and photos and music stay in their folders.

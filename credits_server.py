@@ -50,6 +50,8 @@ DEFAULT_SETTINGS = {
     "volume": 100,                    # file mode only, 0-100
     "pauseAtEnd": True,               # stop the music when the credits finish
     "autoMusicBy": True,              # fill the "Music by:" credit with the chosen song
+    "endAtSeconds": 0,                # song time when the outro fades to black (0 = when the credits finish)
+    "endImage": "",                   # image from /images that slides in after the credits
     # OBS
     "obsPort": 4455,
     "obsPassword": "",
@@ -71,7 +73,7 @@ DEFAULT_SETTINGS = {
     "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
 
-_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False}  # what the overlay is doing right now
+_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False, "problems": []}  # what the overlay is doing right now
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
@@ -373,6 +375,12 @@ def prestream_check():
     missing = [i for i in images if not os.path.isfile(os.path.join(IMAGES, i))]
     if images:
         add("Credits photos", not missing, "Missing: " + ", ".join(missing) if missing else f"{len(images)} found")
+    end_img = s.get("endImage") or ""
+    if end_img:
+        add("End image", os.path.isfile(os.path.join(IMAGES, end_img)),
+            end_img if os.path.isfile(os.path.join(IMAGES, end_img)) else f"{end_img} isn't in the images folder")
+    else:
+        add("End image", True, "None picked, so it goes straight to black")
     if any(l.lower().startswith("auto:") for l in lines):
         try:
             feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
@@ -481,6 +489,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"versions": credits_history()})
             if path == "/api/backup":
                 return self._send(200, make_backup())
+            if path == "/api/spotify/status":
+                # For the header pill: logged in AND the Spotify app is open on this PC.
+                try:
+                    return self._send(200, {"ok": True, "device": this_pc_device().get("name")})
+                except SpotifyError as e:
+                    return self._send(200, {"ok": False, "error": e.message})
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
@@ -586,6 +600,10 @@ class Handler(BaseHTTPRequestHandler):
                 with _lock:
                     if body.get("phase") == "start":
                         _roll["cancel"] = False
+                        _roll["problems"] = []
+                    if body.get("problem"):  # Spotify/OBS trouble during a roll, shown in the panel
+                        _roll["problems"] = (_roll["problems"] + [str(body["problem"])[:300]])[-5:]
+                        return self._send(200, _roll)
                     for k in ("state", "phase", "endsAt"):
                         if k in body:
                             _roll[k] = body[k]
