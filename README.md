@@ -4,7 +4,7 @@ Hey all, I saw this format in a Los Pollos meme and thought it would be cool to 
 
 Movie-style outro for OBS: your main screen slides down, the credits ride down with it, photos travel next to the text, a title card stops in the middle, and your song starts at the exact second you pick. Follower and sub names can fill in from StreamElements.
 
-<img width="800" alt="Screenshot 2026-11-27 194047" src="https://github.com/user-attachments/assets/729c5342-6cad-4728-a314-e2e96d0ac4bc" />
+<img width="800" alt="image" src="https://github.com/user-attachments/assets/1458ccf6-d6b9-406d-897c-edc2b761de02" />
 
 
 ## What's in the folder
