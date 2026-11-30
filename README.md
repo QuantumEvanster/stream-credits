@@ -64,14 +64,14 @@ Before you go live, click **Pre-stream check** at the top of the panel. It check
 
 ## Editing the credits
 ```
-Directed by: Evan          <- first section (rolls in first)
+Directed by: Placeholder          <- first section (rolls in first)
 Music by: Kanye
 
 ## Cast                    <- new section with a heading
 images: me.jpg, squad.png  <- photos that ride down with this section
-The Streamer: Evan
+The Streamer: Placeholder
 
-title: Evan: The Stream    <- final card, stops in the middle
+title: Placeholder: The Stream    <- final card, stops in the middle
 ```
 Click **Save text**, then **Preview below** to watch it without OBS. **Preview with music** plays your song too, so you can check the timing.
 

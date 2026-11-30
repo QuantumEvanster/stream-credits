@@ -370,7 +370,7 @@ def prestream_check():
 
     lines = [l.strip() for l in read_credits_text().splitlines()]
     title = next((l.split(":", 1)[1].strip() for l in lines if l.lower().startswith("title:")), "")
-    add("Credits title", title, title or "Add a line like  title: Evan: The Stream")
+    add("Credits title", title, title or "Add a line like  title: Placeholder: The Stream")
     images = [i.strip() for l in lines if l.lower().startswith(("image:", "images:"))
               for i in l.split(":", 1)[1].split(",") if i.strip()]
     missing = [i for i in images if not os.path.isfile(os.path.join(IMAGES, i))]

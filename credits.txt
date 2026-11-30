@@ -1,16 +1,16 @@
 // Edit this in the control panel (or any text editor).
 // The first section rolls in first. Photos go in the "images" folder.
 
-Directed by: Evan
+Directed by: Placeholder
 Screenplay by: Chat
-Produced by: Evan
-Editor: Evan
+Produced by: Placeholder
+Editor: Placeholder
 Director of Photography: My Webcam
 Music by: Whoever I picked
 
 ## Cast
 images: photo1.jpg, photo2.jpg, photo3.jpg
-The Streamer: Evan Rahman
+The Streamer: Placeholder
 Top Chatter: ModName
 Raid Captain: FriendName
 Lurker #1: SomeViewer
@@ -18,4 +18,4 @@ Lurker #1: SomeViewer
 ## Special Thanks
 Everyone in chat
 
-title: Evan: The Stream
+title: Placeholder: The Stream
