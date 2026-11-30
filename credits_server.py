@@ -165,7 +165,8 @@ def _http(method, url, data=None, headers=None, form=False):
         try:
             payload = json.loads(raw)
             err = payload.get("error")
-            msg = err.get("message") if isinstance(err, dict) else (payload.get("error_description") or str(err))
+            # Spotify: {"error": {"message"}}. StreamElements: {"error": "Bad Request", "message": "the real reason"}.
+            msg = err.get("message") if isinstance(err, dict) else (payload.get("message") or payload.get("error_description") or str(err))
         except Exception:
             msg = raw.decode(errors="ignore") or str(e)
         raise SpotifyError(e.code, msg)
