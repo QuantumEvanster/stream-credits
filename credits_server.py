@@ -50,6 +50,8 @@ DEFAULT_SETTINGS = {
     "volume": 100,                    # file mode only, 0-100
     "pauseAtEnd": True,               # stop the music when the credits finish
     "autoMusicBy": True,              # fill the "Music by:" credit with the chosen song
+    "endAtSeconds": 0,                # song time when the outro fades to black (0 = when the credits finish)
+    "endImage": "",                   # image from /images that slides in after the credits
     # OBS
     "obsPort": 4455,
     "obsPassword": "",
