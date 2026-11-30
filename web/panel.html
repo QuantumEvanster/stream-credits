@@ -353,8 +353,6 @@ function save(patch, msgId) {
 
 // ---------------- render
 function render() {
-  $("spotPill").textContent = S.spotifyConnected ? "Spotify: connected" : "Spotify: not connected";
-  $("spotPill").className = "pill " + (S.spotifyConnected ? "ok" : (S.musicMode === "spotify" ? "bad" : ""));
   $("musicMode").value = S.musicMode;
   $("spotifyBox").style.display = S.musicMode === "spotify" ? "" : "none";
   $("fileBox").style.display = S.musicMode === "file" ? "" : "none";
@@ -523,14 +521,18 @@ function fitPreview() {
 addEventListener("resize", fitPreview);
 
 // ---------------- OBS
+function setPill(id, label, ok, idle) {
+  $(id).textContent = `${label}: ${ok ? "connected" : "not connected"}`;
+  $(id).className = "pill " + (ok ? "ok" : idle ? "" : "bad");
+}
 async function withOBS(fn, quiet) {
   const obs = new OBS();
   try {
     await obs.connect(S.obsPort || 4455, S.obsPassword || "");
-    $("obsPill").textContent = "OBS: connected"; $("obsPill").className = "pill ok";
+    setPill("obsPill", "OBS", true);
     return await fn(obs);
   } catch (e) {
-    $("obsPill").textContent = "OBS: not connected"; $("obsPill").className = "pill bad";
+    setPill("obsPill", "OBS", false);
     if (!quiet) msg("obsMsg", e.message, "bad");
   } finally { obs.close(); }
 }
@@ -722,6 +724,18 @@ async function pollRoll() {
   } catch {}
 }
 setInterval(pollRoll, 1000);
+// Header pills follow reality: OBS opening/closing, Spotify app open on this PC.
+async function refreshPills() {
+  if (!checking) withOBS(async () => {}, true);
+  if (S.musicMode !== "spotify") return setPill("spotPill", "Spotify", !!S.spotifyConnected, true);
+  try {
+    const r = await api("/api/spotify/status");
+    setPill("spotPill", "Spotify", r.ok);
+    $("spotPill").title = r.ok ? "Plays on " + r.device : r.error;
+    if (!r.ok && /isn't open/.test(r.error)) $("spotPill").textContent = "Spotify: app closed";
+  } catch { setPill("spotPill", "Spotify", false); }
+}
+setInterval(refreshPills, 15000);
 $("cancelRollBtn").onclick = async () => {
   await api("/api/roll/cancel", {});
   $("rollStatus").textContent = "Cancelling…";
@@ -751,10 +765,18 @@ async function obsChecks() {
   finally { obs.close(); }
   return out;
 }
+let checking = false;
 $("checkBtn").onclick = async () => {
+  if (checking) return; // clicking again while it runs used to list everything twice
+  checking = true; $("checkBtn").disabled = true;
   $("checkBox").hidden = false; $("checkTitle").textContent = "Pre-stream check: running…"; $("checkList").innerHTML = "";
   const [server, obs] = await Promise.all([api("/api/check").then(r => r.checks).catch(e => [{ name: "App", ok: false, detail: e.message }]), obsChecks()]);
+  checking = false; $("checkBtn").disabled = false;
+  $("checkList").innerHTML = "";
   const all = [...obs, ...server], bad = all.filter(c => !c.ok).length;
+  const ok = (name) => { const c = all.find(x => x.name === name); return c ? c.ok : null; };
+  setPill("obsPill", "OBS", ok("OBS connected"));
+  if (ok("Spotify ready") !== null) setPill("spotPill", "Spotify", ok("Spotify ready"));
   $("checkTitle").textContent = bad ? `Pre-stream check: ${bad} to fix` : "Pre-stream check: ready to go live";
   all.forEach((c) => {
     const li = document.createElement("li"); li.className = c.ok ? "" : "bad";
@@ -824,7 +846,7 @@ $("seTest").onclick = async () => {
   S = await api("/api/settings");
   $("creditsText").value = (await api("/api/credits")).text;
   if (S.file) $("filePlayer").src = "/music/" + encodeURIComponent(S.file);
-  render(); await loadFiles(); fitPreview(); preview(); layout(); loadSceneChoices();
+  render(); await loadFiles(); fitPreview(); preview(); layout(); loadSceneChoices(); refreshPills();
   withOBS(async () => {}, true);
 })();
 </script>
