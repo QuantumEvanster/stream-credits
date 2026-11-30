@@ -202,6 +202,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       </div>
       <label for="endText">Outro ends at <span class="sub">(the music stops and it goes black. If the credits are still rolling they get cut off: your end image comes down first if you picked one. Leave empty to end when the credits finish)</span></label>
       <div class="row"><input id="endText" class="time" placeholder="—"><button id="endClear">Clear</button></div>
+      <div class="sub" id="endHint"></div>
       <input type="range" id="startRange" min="0" max="300" step="0.5" value="0" aria-label="Needle drop position">
       <div class="row" style="margin-top:6px">
         <span class="sub" style="flex:0 0 auto">Move the drop:</span>
@@ -382,6 +383,7 @@ function render() {
   const end = S.endAtSeconds || 0;
   $("tlEnd").hidden = !end; $("tlEnd").style.left = (Math.min(end, dur) / dur * 100) + "%";
   if (document.activeElement !== $("endText")) $("endText").value = end ? fmt(end) : "";
+  $("endHint").textContent = end > drop ? `The outro lasts ${fmt(end - drop)} after the drop. If the credits are still rolling then, they get cut off.` : "";
   $("leadHint").textContent = lead ? `${fmt(lead)} of build-up, then the drop hits as the screen starts sliding.` : "No build-up: the screen slides as soon as the music starts. Set Song starts at earlier to add one.";
   $("sePill").textContent = S.seConnected ? "saved" : "not set"; $("sePill").className = "pill " + (S.seConnected ? "ok" : "");
   if (document.activeElement !== $("fallbackHours")) $("fallbackHours").value = S.fallbackHours ?? 6;
@@ -432,7 +434,9 @@ function setDrop(sec) {
   sec = Math.round(Math.max(0, Math.min(max, sec)) * 10) / 10;
   // keep the song start where it is, unless there was no build-up (then the start follows the drop)
   const lead = (S.leadInSeconds || 0) > 0 ? Math.max(0, sec - start) : 0;
-  save({ startSeconds: sec, leadInSeconds: Math.round(lead * 10) / 10 }, "musicMsg");
+  // Moving the drop moves the end with it, so the outro keeps its length (it used to end seconds after the drop).
+  const end = S.endAtSeconds ? Math.round((S.endAtSeconds + sec - (S.startSeconds || 0)) * 10) / 10 : 0;
+  save({ startSeconds: sec, leadInSeconds: Math.round(lead * 10) / 10, endAtSeconds: end }, "musicMsg");
   $("startRange").value = sec; $("startText").value = fmt(sec); render();
 }
 function setSongStart(sec) {
