@@ -73,7 +73,7 @@ DEFAULT_SETTINGS = {
     "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
 
-_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False}  # what the overlay is doing right now
+_roll = {"state": "idle", "phase": "", "endsAt": None, "cancel": False, "problems": []}  # what the overlay is doing right now
 _lock = threading.RLock()  # held across read-modify-write so two saves can't undo each other
 _pkce = {}  # state -> verifier
 
@@ -600,6 +600,10 @@ class Handler(BaseHTTPRequestHandler):
                 with _lock:
                     if body.get("phase") == "start":
                         _roll["cancel"] = False
+                        _roll["problems"] = []
+                    if body.get("problem"):  # Spotify/OBS trouble during a roll, shown in the panel
+                        _roll["problems"] = (_roll["problems"] + [str(body["problem"])[:300]])[-5:]
+                        return self._send(200, _roll)
                     for k in ("state", "phase", "endsAt"):
                         if k in body:
                             _roll[k] = body[k]

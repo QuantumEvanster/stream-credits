@@ -100,6 +100,7 @@ let LAYOUT = {};
 function showErr(msg) {
   console.warn(msg);
   if (PREVIEW || params.has("debug")) { const e = $("err"); e.style.display = "block"; e.textContent += msg + "\n"; }
+  if (!PREVIEW && !EDIT) fetch("/api/roll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ problem: msg }) }).catch(() => {});
 }
 
 // Default collage spots: x in vw from center, y in vh from the section top, h = height in vh, r = tilt
@@ -412,11 +413,12 @@ async function run() {
   await sleep((Number(s.startDelay) || 0) * 1000);
   if (cancelled) return;
   const music = startMusic(s);
-  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await music; } // the screen holds still until the drop
+  // The screen holds still until the drop. At least the build-up time, even if Spotify answers early or fails.
+  if (lead > 0) { report("rolling", "Build-up", Date.now() + (lead + motion + hold + fade) * 1000); await Promise.all([music, sleep(lead * 1000)]); }
   if (cancelled) return;
   report("rolling", "Credits rolling", ends());
 
-  const t0 = performance.now(), dropWall = Date.now();
+  const t0 = performance.now(), dropWall = Date.now(); // the real drop: the end time counts from here
   await new Promise((done) => {
     function frame(now) {
       const t = Math.max(0, (now - t0) / 1000);

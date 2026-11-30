@@ -140,6 +140,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   <section class="span2" id="summaryBox">
     <h2>Your outro</h2>
     <dl class="summary" id="summary"></dl>
+    <div class="msg bad" id="rollProblems" hidden></div>
     <div style="margin-top:var(--space-xs)"><span class="pill ok" id="savedPill">saved</span></div>
   </section>
 
@@ -587,6 +588,12 @@ $("obsReset").onclick = () => withOBS(async (obs) => {
 });
 $("forgetHome").onclick = async () => { S = await api("/api/settings", { mainHome: null }); msg("obsMsg", "Forgot it. The next roll saves the current spot.", "ok"); };
 $("rollBtn").onclick = () => withOBS(async (obs) => {
+  // Already on the Outro scene (say, after the last roll): switching to it again doesn't restart the credits, so reload them.
+  const { currentProgramSceneName: now } = await obs.call("GetCurrentProgramScene");
+  if (now === S.outroScene) {
+    const c = await findCredits(obs, (await obs.call("GetSceneItemList", { sceneName: S.outroScene })).sceneItems);
+    if (c) await obs.call("PressInputPropertiesButton", { inputName: c.item.sourceName, propertyName: "refreshnocache" });
+  }
   await obs.call("SetCurrentProgramScene", { sceneName: S.outroScene });
   msg("obsMsg", "Credits rolling (switched to " + S.outroScene + ")", "ok");
 });
@@ -757,6 +764,9 @@ async function pollRoll() {
       const left = Math.max(0, Math.round((r.endsAt - r.now) / 1000));
       $("rollStatus").textContent = `${r.phase === "start" ? "Starting" : r.phase}, ${fmt(left)} left`;
     }
+    // Problems from the last roll (Spotify didn't start, OBS slide skipped...) stay visible until the next roll.
+    const probs = (r.problems || []).join(" · ");
+    $("rollProblems").hidden = !probs; $("rollProblems").textContent = probs ? "Last roll had a problem: " + probs : "";
   } catch {}
 }
 setInterval(pollRoll, 1000);
