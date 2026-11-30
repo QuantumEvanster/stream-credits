@@ -315,11 +315,13 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
     <div class="grid2">
       <div><label for="seJwt">StreamElements JWT <span id="sePill" class="pill">not set</span></label>
         <input id="seJwt" type="password" autocomplete="off" placeholder="Dashboard, avatar, your channel, copy JWT"></div>
-      <div><label for="fallbackHours">When not live, use the last (hours)</label><input id="fallbackHours" type="number" min="1" step="1"></div>
+      <div><label for="fallbackHours">When not live, use the last (hours)</label><input id="fallbackHours" type="number" min="1" max="720" step="1"></div>
     </div>
     <div class="sub">The JWT is like a password for your StreamElements account. It stays in settings.json on this PC and is never shown here again.</div>
-    <div class="row" style="margin-top:10px"><button id="seTest">Test StreamElements</button><span></span></div>
+    <div class="row" style="margin-top:10px"><button id="seTest">Test auto credits</button><span></span></div>
     <div class="msg" id="seMsg"></div>
+    <div class="msg" id="seTestMsg"></div>
+    <ul id="autoNames" class="checks"></ul>
   </section>
 </main>
 
@@ -877,14 +879,26 @@ $("presetSel").onchange = () => { deleteArmed = null; $("presetDelete").textCont
 
 // ---------------- auto credits
 $("seJwt").onchange = (e) => { const v = e.target.value.trim(); if (!v) return; save({ seJwt: v }, "seMsg"); e.target.value = ""; };
-$("fallbackHours").oninput = (e) => save({ fallbackHours: Math.max(1, parseFloat(e.target.value) || 6) }, "seMsg");
+$("fallbackHours").onchange = (e) => {
+  const h = Math.min(720, Math.max(1, Math.round(parseFloat(e.target.value)) || 6)); // more than 30 days makes StreamElements time out
+  e.target.value = h; save({ fallbackHours: h }, "seMsg");
+};
 $("seTest").onclick = async () => {
-  msg("seMsg", "Asking StreamElements…");
+  msg("seTestMsg", "Asking StreamElements… (can take a few seconds)"); $("autoNames").innerHTML = ""; $("seTest").disabled = true;
   try {
     const { events } = await api("/api/streamelements");
-    const parts = Object.entries(events).filter(([, v]) => v.length).map(([k, v]) => `${v.length} ${k === "raided" ? "raids" : k === "rewardredemptions" ? "redemptions" : k}`);
-    msg("seMsg", parts.length ? "Connected: " + parts.join(", ") : `Connected, but no activity in the last ${S.fallbackHours || 6} hours`, "ok");
-  } catch (e) { msg("seMsg", e.message, "bad"); }
+    const label = { raided: "raids", rewardredemptions: "redemptions" };
+    const lists = Object.entries(events).filter(([, v]) => v.length);
+    lists.forEach(([k, v]) => { // the exact names each auto: line would show right now
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="dot" aria-hidden="true"></span><span><strong></strong> <span class="detail"></span></span>`;
+      li.querySelector("strong").textContent = `auto: ${label[k] || k}`;
+      li.querySelector(".detail").textContent = v.slice(0, 8).join(", ") + (v.length > 8 ? ` and ${v.length - 8} more` : "");
+      $("autoNames").appendChild(li);
+    });
+    msg("seTestMsg", lists.length ? "Connected. These names would show in your credits right now." : `Connected, but no activity in the last ${S.fallbackHours || 6} hours`, "ok");
+  } catch (e) { msg("seTestMsg", e.message, "bad"); }
+  $("seTest").disabled = false;
 };
 
 // ---------------- boot

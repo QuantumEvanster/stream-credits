@@ -165,7 +165,8 @@ def _http(method, url, data=None, headers=None, form=False):
         try:
             payload = json.loads(raw)
             err = payload.get("error")
-            msg = err.get("message") if isinstance(err, dict) else (payload.get("error_description") or str(err))
+            # Spotify: {"error": {"message"}}. StreamElements: {"error": "Bad Request", "message": "the real reason"}.
+            msg = err.get("message") if isinstance(err, dict) else (payload.get("message") or payload.get("error_description") or str(err))
         except Exception:
             msg = raw.decode(errors="ignore") or str(e)
         raise SpotifyError(e.code, msg)
@@ -291,8 +292,14 @@ def streamelements_credits(since_ms):
     if not jwt:
         raise SpotifyError(400, "Paste your StreamElements JWT in the panel first.")
     headers = {"Authorization": "Bearer " + jwt, "Accept": "application/json"}
-    _, me = _http("GET", SE_API + "/channels/me", headers=headers)
-    query = [("after", int(since_ms)), ("before", int(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
+    try:
+        _, me = _http("GET", SE_API + "/channels/me", headers=headers)
+    except SpotifyError as e:
+        if e.status == 401:  # the JWT was copied wrong or StreamElements reset it
+            raise SpotifyError(401, "StreamElements didn't accept your JWT. Copy a fresh one (Channels page, Show secrets) and paste it again.")
+        raise
+    iso = lambda ms: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))  # StreamElements only takes ISO dates now
+    query = [("after", iso(since_ms)), ("before", iso(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
     query += [("types", t) for t in SE_LISTS]
     _, acts = _http("GET", f"{SE_API}/activities/{me['_id']}?{urllib.parse.urlencode(query)}", headers=headers)
     if isinstance(acts, dict):
@@ -498,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
-                hours = float(load_settings().get("fallbackHours") or 6)
+                hours = min(720, float(load_settings().get("fallbackHours") or 6))
                 since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])
                 return self._send(200, streamelements_credits(since))
             if path == "/api/search":
