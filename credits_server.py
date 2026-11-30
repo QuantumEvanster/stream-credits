@@ -375,6 +375,12 @@ def prestream_check():
     missing = [i for i in images if not os.path.isfile(os.path.join(IMAGES, i))]
     if images:
         add("Credits photos", not missing, "Missing: " + ", ".join(missing) if missing else f"{len(images)} found")
+    end_img = s.get("endImage") or ""
+    if end_img:
+        add("End image", os.path.isfile(os.path.join(IMAGES, end_img)),
+            end_img if os.path.isfile(os.path.join(IMAGES, end_img)) else f"{end_img} isn't in the images folder")
+    else:
+        add("End image", True, "None picked, so it goes straight to black")
     if any(l.lower().startswith("auto:") for l in lines):
         try:
             feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
@@ -483,6 +489,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"versions": credits_history()})
             if path == "/api/backup":
                 return self._send(200, make_backup())
+            if path == "/api/spotify/status":
+                # For the header pill: logged in AND the Spotify app is open on this PC.
+                try:
+                    return self._send(200, {"ok": True, "device": this_pc_device().get("name")})
+                except SpotifyError as e:
+                    return self._send(200, {"ok": False, "error": e.message})
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
             if path == "/api/streamelements":
