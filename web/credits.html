@@ -398,11 +398,14 @@ async function run() {
   const lead = Math.min(Number(s.leadInSeconds) || 0, Number(s.startSeconds) || 0);
   const hold = Number(s.titleHoldSeconds) || 0, fade = Number(s.fadeOutSeconds) || 0;
   const motion = Math.max(stopAt / speed, slideDur);
-  // After the credits: the end image (if any) shows until "Outro ends at" in the song, then fade to black.
+  // The end: "Outro ends at" (seconds after the drop) cuts the credits off if they're still going.
+  // Then the end image comes down for a moment if one is picked, otherwise straight to black.
   const drop = Number(s.startSeconds) || 0, endAt = Number(s.endAtSeconds) || 0;
-  const endImg = s.endImage || "";
+  const cut = endAt > drop ? endAt - drop : null, creditsDone = motion + hold;
+  const endImg = s.endImage || "", imgHold = hold || 3;
   if (endImg) $("endimg").src = "/images/" + encodeURIComponent(endImg);
-  const afterDrop = Math.max(motion + hold + (endImg && !(endAt > drop) ? hold : 0), endAt > drop ? endAt - drop : 0);
+  const afterDrop = cut === null ? creditsDone + (endImg ? imgHold : 0)
+                  : cut < creditsDone ? cut + (endImg ? imgHold : 0) : cut;
   const ends = () => Date.now() + (afterDrop + fade) * 1000;
   report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + afterDrop + fade) * 1000);
   watchForCancel(s, slide);
@@ -422,22 +425,27 @@ async function run() {
       const frac = Math.min(1, t / slideDur);
       slide.move(frac);
       back.style.height = (frac * 100) + "vh";
-      if (cancelled || (offset >= stopAt && frac >= 1)) return done();
+      if (cancelled || (offset >= stopAt && frac >= 1) || (cut !== null && Date.now() - dropWall >= cut * 1000)) return done();
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   });
 
   if (cancelled) return;
-  report("rolling", "Title", Date.now() + (hold + fade) * 1000);
-  await sleep(hold * 1000);
-  if (cancelled) return;
-  if (endImg) {
-    report("rolling", "End image", Date.now() + Math.max(0, dropWall + afterDrop * 1000 - Date.now()) + fade * 1000);
-    const el = $("endimg"); el.style.visibility = "visible"; el.getBoundingClientRect(); el.style.transform = "translateY(0)";
+  const untilCut = () => cut === null ? Infinity : dropWall + cut * 1000 - Date.now();
+  if (untilCut() > 0) { // credits finished on their own: hold the title (unless the end time comes first)
+    report("rolling", "Title", Date.now() + (hold + fade) * 1000);
+    await sleep(Math.min(hold * 1000, untilCut()));
+    if (cancelled) return;
   }
-  const left = dropWall + afterDrop * 1000 - Date.now(); // waits for "Outro ends at", or one more hold for the end image
-  if (left > 0) await sleep(left);
+  if (endImg) {
+    const el = $("endimg"); el.style.visibility = "visible"; el.getBoundingClientRect(); el.style.transform = "translateY(0)";
+    const stay = untilCut() > 0 && cut !== null ? untilCut() : imgHold * 1000; // until the end time, or a moment if we're already there
+    report("rolling", "End image", Date.now() + stay + fade * 1000);
+    await sleep(stay);
+  } else if (untilCut() > 0 && cut !== null) {
+    await sleep(untilCut()); // title stays up until the end time
+  }
   if (cancelled) return;
   report("rolling", "Fading out", Date.now() + fade * 1000);
   $("fadeout").style.transition = `opacity ${fade}s linear`;
