@@ -48,6 +48,7 @@ DEFAULT_SETTINGS = {
     "leadInSeconds": 0,               # build-up: start the song this many seconds before the drop
     "volume": 100,                    # file mode only, 0-100
     "pauseAtEnd": True,               # stop the music when the credits finish
+    "autoMusicBy": True,              # fill the "Music by:" credit with the chosen song
     # OBS
     "obsPort": 4455,
     "obsPassword": "",

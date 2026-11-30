@@ -86,6 +86,14 @@ function parseCredits(text) {
   return out;
 }
 
+// "Music by: anything" shows the chosen song instead, unless autoMusicBy is off.
+function fillMusicBy(text, s) {
+  const t = s.musicMode === "spotify" && s.track ? `${s.track.name}, ${s.track.artists}`
+          : s.musicMode === "file" && s.file ? s.file.replace(/\.[^.]+$/, "") : "";
+  if (!t || s.autoMusicBy === false) return text;
+  return (text || "").replace(/^(\s*Music by\s*:).*$/gim, (_, k) => `${k} ${t}`);
+}
+
 // ---------------------------------------------------------------- StreamElements "auto:" lines
 // "auto: follows, raids" in credits.txt becomes one line per name from your StreamElements activity feed.
 const AUTO_LISTS = {
