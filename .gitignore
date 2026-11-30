@@ -14,3 +14,6 @@ __pycache__/
 
 # Undo history for the credits text (stays on this PC)
 credits_history.json
+
+# Names Streamlabs sent during your streams (stays on this PC)
+streamlabs_events.json

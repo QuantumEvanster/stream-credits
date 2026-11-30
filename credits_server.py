@@ -14,6 +14,8 @@ import mimetypes
 import os
 import secrets
 import socket
+import ssl
+import struct
 import sys
 import threading
 import time
@@ -69,6 +71,7 @@ DEFAULT_SETTINGS = {
     "accent": "#b388ff",              # glow / heading / photo frame color
     "imageLayout": {},                # photo positions from the panel's layout editor
     "seJwt": "",                      # StreamElements JWT for "auto:" lines (secret, never sent to the pages)
+    "slToken": "",                    # Streamlabs Socket API token (secret, never sent to the pages)
     "fallbackHours": 6,               # not live: "auto:" lines use the last N hours of activity
     "presets": {},                    # name -> saved song, needle drop, credits text and photo layout
 }
@@ -99,7 +102,7 @@ def save_settings(data):
 
 
 # Never put these in a backup file: logins, keys and this PC's OBS position.
-BACKUP_SKIP = ("refreshToken", "accessToken", "tokenExpires", "seJwt", "obsPassword", "mainHome")
+BACKUP_SKIP = ("refreshToken", "accessToken", "tokenExpires", "seJwt", "slToken", "obsPassword", "mainHome")
 
 
 def make_backup():
@@ -125,9 +128,10 @@ def restore_backup(data):
 
 def public_settings(s):
     """Settings safe to send to the pages (no tokens)."""
-    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires", "seJwt")}
+    out = {k: v for k, v in s.items() if k not in ("refreshToken", "accessToken", "tokenExpires", "seJwt", "slToken")}
     out["spotifyConnected"] = bool(s.get("refreshToken"))
     out["seConnected"] = bool(s.get("seJwt"))
+    out["slConnected"] = bool(s.get("slToken"))
     return out
 
 
@@ -310,6 +314,201 @@ def streamelements_credits(since_ms):
     return {"events": events}
 
 
+# ---------------------------------------------------------------- Streamlabs (live events)
+# Streamlabs has no history API for follows/subs/raids, only a live socket. So while Stream Credits
+# runs, a background thread listens and saves names to streamlabs_events.json (last 48 hours).
+SL_URL = os.environ.get("STREAMLABS_URL", "wss://sockets.streamlabs.com/socket.io/?EIO=3&transport=websocket&token=")
+SL_FILE = os.path.join(ROOT, "streamlabs_events.json")
+SL_KINDS = {"follow": "follows", "subscription": "subs", "resubscription": "subs", "bits": "cheers",
+            "raid": "raided", "raids": "raided", "donation": "tips", "superchat": "tips"}
+_sl = {"state": "off", "error": "", "ws": None}
+_sl_stop = threading.Event()  # tests use this to end the background thread
+_sl_lock = threading.Lock()
+
+
+class _WebSocket:
+    """Just enough of a WebSocket client for the Streamlabs socket (stdlib only)."""
+    def __init__(self, url, timeout=90):
+        u = urllib.parse.urlparse(url)
+        raw = socket.create_connection((u.hostname, u.port or (443 if u.scheme == "wss" else 80)), timeout=15)
+        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname) if u.scheme == "wss" else raw
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET {u.path}?{u.query} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\n"
+                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.buf, self.send_lock = b"", threading.Lock()
+        while b"\r\n\r\n" not in self.buf:
+            self._fill()
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0] + b" ":
+            raise ConnectionError(head.split(b"\r\n")[0].decode(errors="replace"))
+        self.sock.settimeout(timeout)
+
+    def _fill(self):
+        chunk = self.sock.recv(4096)
+        if not chunk:
+            raise ConnectionError("Streamlabs closed the connection")
+        self.buf += chunk
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            self._fill()
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def send(self, text, opcode=1):
+        data, mask = text.encode(), os.urandom(4)
+        n = len(data)
+        head = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else
+                                         bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else
+                                         bytes([0x80 | 127]) + struct.pack(">Q", n))
+        with self.send_lock:
+            self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self):
+        """Next text message, or None when the server closes."""
+        parts = b""
+        while True:
+            b1, b2 = self._read(2)
+            n = b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            mask = self._read(4) if b2 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            op = b1 & 0x0F
+            if op == 8:
+                return None
+            if op == 9:
+                self.send(data.decode(errors="replace"), opcode=10)
+                continue
+            if op in (0, 1, 2):
+                parts += data
+                if b1 & 0x80:
+                    return parts.decode(errors="replace")
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def streamlabs_names(message):
+    """[(list, name)] from one socket.io message like 42["event",{"type":"follow","message":[{"name":"A"}]}]."""
+    if not message.startswith("42"):
+        return []
+    try:
+        name, ev = json.loads(message[2:])[:2]
+    except (ValueError, TypeError):
+        return []
+    if name != "event" or not isinstance(ev, dict):
+        return []
+    kind, out = SL_KINDS.get(ev.get("type")), []
+    msgs = ev.get("message") if isinstance(ev.get("message"), list) else [ev.get("message") or {}]
+    for m in msgs:
+        if not isinstance(m, dict) or m.get("isTest") or m.get("_isTest"):
+            continue
+        who = m.get("display_name") or m.get("name") or m.get("from")
+        gifter = m.get("gifter_display_name") or m.get("gifter")
+        if kind == "subs" and gifter:
+            out.append(("gifts", gifter))
+        if kind and who:
+            out.append((kind, who))
+    return out
+
+
+def _sl_load():
+    try:
+        with open(SL_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def streamlabs_save(found, now_ms=None):
+    now_ms = now_ms or time.time() * 1000
+    with _sl_lock:
+        keep = [e for e in _sl_load() if e["t"] > now_ms - 48 * 3600_000]
+        keep += [{"t": now_ms, "kind": k, "name": n} for k, n in found]
+        with open(SL_FILE, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+
+
+def streamlabs_events(since_ms):
+    events = {k: [] for k in ("follows", "subs", "gifts", "cheers", "tips", "raided", "rewardredemptions")}
+    with _sl_lock:
+        for e in _sl_load():
+            if e["t"] >= since_ms and e["name"] not in events.get(e["kind"], [e["name"]]):
+                events.setdefault(e["kind"], []).append(e["name"])
+    return events
+
+
+def streamlabs_worker():
+    """Stays connected to Streamlabs while there's a token; reconnects after errors or a new token."""
+    while not _sl_stop.is_set():
+        token = load_settings().get("slToken")
+        if not token:
+            _sl.update(state="off", error="")
+            time.sleep(3)
+            continue
+        ws = None
+        try:
+            _sl.update(state="connecting", error="")
+            ws = _WebSocket(SL_URL + urllib.parse.quote(token))
+            _sl["ws"] = ws
+            hello = ws.recv() or ""
+            ping = json.loads(hello[1:]).get("pingInterval", 25000) / 1000 if hello.startswith("0") else 25
+
+            def pinger():
+                while _sl["ws"] is ws:
+                    time.sleep(ping)
+                    try:
+                        ws.send("2")
+                    except OSError:
+                        return
+            threading.Thread(target=pinger, daemon=True).start()
+            while True:
+                m = ws.recv()
+                if m is None:
+                    raise ConnectionError("Streamlabs closed the connection")
+                if m.startswith("40"):
+                    _sl.update(state="connected", error="")
+                elif m.startswith("44"):
+                    raise ConnectionError("Streamlabs refused the token. Copy it again from the dashboard.")
+                found = streamlabs_names(m)
+                if found:
+                    streamlabs_save(found)
+        except Exception as e:
+            if load_settings().get("slToken") == token:  # not just a token change
+                _sl.update(state="error", error=str(e) or e.__class__.__name__)
+                time.sleep(10)
+        finally:
+            _sl["ws"] = None
+            if ws:
+                ws.close()
+
+
+def auto_credits(since_ms):
+    """Names for "auto:" lines from StreamElements and/or Streamlabs, whichever are set up."""
+    s = load_settings()
+    if not s.get("seJwt") and not s.get("slToken"):
+        raise SpotifyError(400, "Set up StreamElements or Streamlabs in the Auto credits tab first.")
+    events, errors = streamlabs_events(since_ms) if s.get("slToken") else {}, {}
+    if s.get("slToken") and _sl["state"] != "connected":
+        errors["Streamlabs"] = _sl["error"] or "Not connected yet"
+    if s.get("seJwt"):
+        try:
+            for k, names in streamelements_credits(since_ms)["events"].items():
+                lst = events.setdefault(k, [])
+                lst += [n for n in names if n not in lst]
+        except SpotifyError as e:
+            errors["StreamElements"] = e.message
+    return {"events": events, "errors": errors}
+
+
 # ---------------------------------------------------------------- credits.txt
 def _history():
     try:
@@ -382,11 +581,17 @@ def prestream_check():
     else:
         add("End image", True, "None picked, so it goes straight to black")
     if any(l.lower().startswith("auto:") for l in lines):
-        try:
-            feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
-            add("StreamElements", True, f"{sum(len(v) for v in feed['events'].values())} recent events")
-        except SpotifyError as e:
-            add("StreamElements", False, e.message)
+        if not s.get("seJwt") and not s.get("slToken"):
+            add("Auto credits", False, "Set up StreamElements or Streamlabs in the Auto credits tab")
+        if s.get("seJwt"):
+            try:
+                feed = streamelements_credits(time.time() * 1000 - float(s.get("fallbackHours") or 6) * 3600_000)
+                add("StreamElements", True, f"{sum(len(v) for v in feed['events'].values())} recent events")
+            except SpotifyError as e:
+                add("StreamElements", False, e.message)
+        if s.get("slToken"):
+            ok = _sl["state"] == "connected"
+            add("Streamlabs", ok, "Listening for follows, subs, bits, raids and tips" if ok else (_sl["error"] or "Connecting…"))
     return out
 
 
@@ -497,10 +702,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": False, "error": e.message})
             if path == "/api/check":
                 return self._send(200, {"checks": prestream_check()})
-            if path == "/api/streamelements":
+            if path in ("/api/autocredits", "/api/streamelements"):
                 hours = float(load_settings().get("fallbackHours") or 6)
                 since = float((q.get("since") or [time.time() * 1000 - hours * 3600_000])[0])
-                return self._send(200, streamelements_credits(since))
+                return self._send(200, auto_credits(since))
+            if path == "/api/streamlabs/status":
+                return self._send(200, {"state": _sl["state"], "error": _sl["error"]})
             if path == "/api/search":
                 term = (q.get("q") or [""])[0].strip()
                 if not term:
@@ -584,6 +791,8 @@ class Handler(BaseHTTPRequestHandler):
                         if k in body:
                             s[k] = body[k]
                     save_settings(s)
+                if "slToken" in body and _sl["ws"]:
+                    _sl["ws"].close()  # reconnect with the new token
                 return self._send(200, public_settings(s))
             if path == "/api/credits":
                 write_credits(body.get("text", ""))
@@ -662,6 +871,7 @@ def main():
     print(f"  OBS overlay   : http://{HOST}:{PORT}/credits")
     print("  Press Ctrl+C to stop.")
     print("=" * 56)
+    threading.Thread(target=streamlabs_worker, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(0.8, lambda: webbrowser.open(f"http://{HOST}:{PORT}/panel")).start()
     try:

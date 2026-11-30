@@ -103,6 +103,14 @@ Panel → **Photo layout**: drag a photo to move it, scroll on it to resize, Shi
 ## While it rolls
 The panel's top bar shows what's happening, like "Credits rolling, 0:24 left". **Cancel roll** fades to black, stops the music, puts your main screen back and switches OBS to your main screen's scene. It works even if you started the roll from a Stream Deck.
 
+## Auto credits from Streamlabs
+If you use Streamlabs instead of (or as well as) StreamElements:
+1. On streamlabs.com go to **Dashboard → Settings → API Settings → API Tokens** and copy **Your Socket API Token**.
+2. Paste it in the panel's **Auto credits** tab. The tag next to it should say **listening**.
+3. Click **Test auto credits** to see the names that would show right now.
+
+Streamlabs only sends names live, so **keep Stream Credits running for your whole stream**. Names from while it was closed are missed. They're saved in `streamlabs_events.json` (last 48 hours, never uploaded).
+
 ## Ending the outro
 - **Outro ends at** (Main tab, under the needle drop): the song time when the screen fades to black and the music stops. Leave it empty to end when the credits finish. The striped part of the song timeline is what gets cut.
 - **End image** (Look and timing tab): a picture from the `images` folder that slides in after the credits and stays until the outro ends.

@@ -104,7 +104,7 @@ const AUTO_LINE = /^\s*auto\s*:\s*(.*)$/i;
 
 function hasAutoLines(text) { return (text || "").split(/\r?\n/).some(l => AUTO_LINE.test(l)); }
 
-// credits = /api/streamelements data (or null). placeholder = show sample text when a list is empty.
+// credits = /api/autocredits data (or null). placeholder = show sample text when a list is empty.
 function expandAuto(text, credits, placeholder) {
   const events = (credits && credits.events) || {};
   return (text || "").split(/\r?\n/).flatMap((line) => {
@@ -121,7 +121,7 @@ function expandAuto(text, credits, placeholder) {
 
 // since = when the stream started (ms), or null for the last few hours.
 async function getAutoCredits(since) {
-  const r = await fetch("/api/streamelements" + (since ? "?since=" + Math.round(since) : ""));
+  const r = await fetch("/api/autocredits" + (since ? "?since=" + Math.round(since) : ""));
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
   return data;
