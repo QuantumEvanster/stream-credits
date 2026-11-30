@@ -96,6 +96,10 @@ code { font-family: var(--font-outlier); font-size: var(--text-xs); background: 
 .tl-legend { display: flex; gap: var(--space-md); flex-wrap: wrap; }
 .sw { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-xs); vertical-align: -1px; }
 .sw.build { background: var(--color-accent-soft); } .sw.drop { background: var(--color-accent); }
+.tl-end { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.sw.end { background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2xs) var(--space-md); margin: 0; }
+.summary dt { color: var(--color-muted); } .summary dd { margin: 0; } .summary .warn { color: var(--color-bad); }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-md); }
 .checks li { display: flex; gap: var(--space-sm); align-items: baseline; padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule-2); }
 .checks .dot { display: none; }
@@ -130,6 +134,14 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   <section class="span2" id="checkBox" hidden>
     <h2 id="checkTitle">Pre-stream check</h2>
     <ul id="checkList" class="checks"></ul>
+  </section>
+
+  <!-- WHAT'S SAVED: read back from settings.json, so after an update or restart you can see nothing was lost -->
+  <section class="span2" id="summaryBox">
+    <h2>Your outro</h2>
+    <dl class="summary" id="summary"></dl>
+    <div class="msg bad" id="rollProblems" hidden></div>
+    <div style="margin-top:var(--space-xs)"><span class="pill ok" id="savedPill">saved</span></div>
   </section>
 
   <!-- PRESETS -->
@@ -186,8 +198,8 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       <label>Selected song</label>
       <div class="track picked" id="picked"></div>
       <label>Song timeline</label>
-      <div class="timeline" aria-hidden="true"><div class="tl-build" id="tlBuild"></div><div class="tl-drop" id="tlDrop"></div></div>
-      <div class="tl-legend sub"><span><i class="sw build"></i>build-up (screen holds still)</span><span><i class="sw drop"></i>needle drop (screen starts sliding)</span></div>
+      <div class="timeline" aria-hidden="true"><div class="tl-build" id="tlBuild"></div><div class="tl-drop" id="tlDrop"></div><div class="tl-end" id="tlEnd" hidden></div></div>
+      <div class="tl-legend sub"><span><i class="sw build"></i>build-up (screen holds still)</span><span><i class="sw drop"></i>needle drop (screen starts sliding)</span><span><i class="sw end"></i>after the outro ends (black)</span></div>
       <div class="grid2">
         <div>
           <label for="songStartText">Song starts at</label>
@@ -198,6 +210,9 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
           <div class="row"><input id="startText" class="time"><button id="testBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>Test the drop</button></div>
         </div>
       </div>
+      <label for="endText">Outro ends at <span class="sub">(the music stops and it goes black. If the credits are still rolling they get cut off: your end image comes down first if you picked one. Leave empty to end when the credits finish)</span></label>
+      <div class="row"><input id="endText" class="time" placeholder="—"><button id="endClear">Clear</button></div>
+      <div class="sub" id="endHint"></div>
       <input type="range" id="startRange" min="0" max="300" step="0.5" value="0" aria-label="Needle drop position">
       <div class="row" style="margin-top:6px">
         <span class="sub" style="flex:0 0 auto">Move the drop:</span>
@@ -288,6 +303,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       <div><label>Text size (px at 1080p)</label><input id="fontSize" type="number" step="2"></div>
       <div><label>Credits style</label><select id="theme"><option value="classic">Classic black</option><option value="purple">Purple glow</option></select></div>
       <div><label>Accent color</label><input id="accent" type="color" style="height:36px;padding:2px"></div>
+      <div class="span2"><label for="endImage">End image <span class="sub">(comes down after the credits, or when Outro ends at cuts them off, then black; from the <code>images</code> folder)</span></label><select id="endImage"></select></div>
     </div>
     <div class="msg" id="timingMsg"></div>
   </section>
@@ -316,13 +332,15 @@ let saveTimer = null;
 const fmt = (sec) => { sec = Math.max(0, sec || 0); const m = Math.floor(sec / 60), s = sec - m * 60; return m + ":" + (s < 10 ? "0" : "") + (Number.isInteger(s) ? s : s.toFixed(1)); };
 // "1:23", "83" or "83.5". Anything else is NaN.
 const parseTime = (t) => { const m = String(t).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return !m || (m[1] && +m[2] >= 60) ? NaN : (+(m[1] || 0)) * 60 + +m[2]; };
-function timeInput(id, apply) {
+function timeInput(id, apply, emptyOk) {
   $(id).inputMode = "decimal";
   $(id).oninput = (e) => e.target.toggleAttribute("aria-invalid", e.target.value.trim() !== "" && isNaN(parseTime(e.target.value)));
   $(id).onchange = (e) => {
+    if (emptyOk && !e.target.value.trim()) { e.target.removeAttribute("aria-invalid"); return apply(0); }
     const sec = parseTime(e.target.value);
     if (isNaN(sec)) return msg("musicMsg", "Use minutes:seconds like 1:23, or just seconds like 83", "bad");
     e.target.removeAttribute("aria-invalid"); apply(sec);
+    e.target.value = fmt(sec); // "5" shows as 0:05 right away, so you can see how it was read
   };
   $(id).onblur = () => { if ($(id).hasAttribute("aria-invalid")) { $(id).removeAttribute("aria-invalid"); render(); } };
 }
@@ -335,20 +353,39 @@ async function api(path, body) {
   return data;
 }
 let pending = {};
+let savedAt = null;
+function renderSummary() {
+  const t = S.musicMode === "spotify" ? S.track : null, drop = S.startSeconds || 0, lead = Math.min(S.leadInSeconds || 0, drop), end = S.endAtSeconds || 0;
+  const song = S.musicMode === "none" ? "No music" : S.musicMode === "file" ? (S.file || "No file picked") : (t ? `${t.name}, ${t.artists}` : "No song picked");
+  const rows = [
+    ["Song", song, S.musicMode !== "none" && !(t || S.file)],
+    ["Timing", S.musicMode === "none" ? "—" : `starts ${fmt(drop - lead)}, drop ${fmt(drop)}` + (lead ? ` (${fmt(lead)} build-up)` : "") +
+      (end > drop ? `, ends ${fmt(end)} (${fmt(end - drop)} after the drop)` : ", ends when the credits finish")],
+    ["End image", S.endImage ? S.endImage : "None, goes straight to black"],
+    ["OBS", `${S.mainSource || "?"} slides down in ${S.outroScene || "Outro"}`],
+    ["Look", `speed ${S.speed ?? 95}, title hold ${S.titleHoldSeconds ?? 5}s, fade ${S.fadeOutSeconds ?? 2}s, ${S.theme === "purple" ? "purple glow" : "classic black"}`],
+  ];
+  $("summary").innerHTML = "";
+  rows.forEach(([k, v, bad]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v; if (bad) dd.className = "warn";
+    $("summary").append(dt, dd);
+  });
+  $("savedPill").className = "pill ok";
+  $("savedPill").textContent = savedAt ? `saved ${savedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "loaded from your saved settings";
+}
 function save(patch, msgId) {
   Object.assign(S, patch); Object.assign(pending, patch);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     const p = pending; pending = {};
-    try { S = await api("/api/settings", p); if (msgId) msg(msgId, "Saved", "ok"); render(); }
-    catch (e) { if (msgId) msg(msgId, e.message, "bad"); }
+    try { S = await api("/api/settings", p); if (msgId) msg(msgId, "Saved", "ok"); savedAt = new Date(); render(); }
+    catch (e) { if (msgId) msg(msgId, e.message, "bad"); $("savedPill").textContent = "not saved: " + e.message; $("savedPill").className = "pill bad"; }
   }, 350);
 }
 
 // ---------------- render
 function render() {
-  $("spotPill").textContent = S.spotifyConnected ? "Spotify: connected" : "Spotify: not connected";
-  $("spotPill").className = "pill " + (S.spotifyConnected ? "ok" : (S.musicMode === "spotify" ? "bad" : ""));
   $("musicMode").value = S.musicMode;
   $("spotifyBox").style.display = S.musicMode === "spotify" ? "" : "none";
   $("fileBox").style.display = S.musicMode === "file" ? "" : "none";
@@ -368,6 +405,7 @@ function render() {
     $("startRange").value = S.startSeconds || 0;
     if (document.activeElement !== $("startText")) $("startText").value = fmt(S.startSeconds || 0);
   }
+  renderSummary();
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
   $("autoMusicBy").checked = S.autoMusicBy !== false;
   renderPresets();
@@ -375,10 +413,15 @@ function render() {
   if (document.activeElement !== $("songStartText")) $("songStartText").value = fmt(drop - lead);
   $("tlBuild").style.left = ((drop - lead) / dur * 100) + "%"; $("tlBuild").style.width = (lead / dur * 100) + "%";
   $("tlDrop").style.left = (drop / dur * 100) + "%";
+  const end = S.endAtSeconds || 0;
+  $("tlEnd").hidden = !end; $("tlEnd").style.left = (Math.min(end, dur) / dur * 100) + "%";
+  if (document.activeElement !== $("endText")) $("endText").value = end ? fmt(end) : "";
+  $("endHint").textContent = end > drop ? `The outro lasts ${fmt(end - drop)} after the drop. If the credits are still rolling then, they get cut off.` : "";
   $("leadHint").textContent = lead ? `${fmt(lead)} of build-up, then the drop hits as the screen starts sliding.` : "No build-up: the screen slides as soon as the music starts. Set Song starts at earlier to add one.";
   $("sePill").textContent = S.seConnected ? "saved" : "not set"; $("sePill").className = "pill " + (S.seConnected ? "ok" : "");
   if (document.activeElement !== $("fallbackHours")) $("fallbackHours").value = S.fallbackHours ?? 6;
   $("volume").value = S.volume ?? 100;
+  $("endImage").value = S.endImage || "";
   $("theme").value = S.theme || "classic"; $("accent").value = S.accent || "#b388ff";
   for (const k of ["outroScene", "mainSource", "obsPort", "obsPassword", "speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
     if (document.activeElement !== $(k)) $(k).value = S[k] ?? "";
@@ -424,7 +467,9 @@ function setDrop(sec) {
   sec = Math.round(Math.max(0, Math.min(max, sec)) * 10) / 10;
   // keep the song start where it is, unless there was no build-up (then the start follows the drop)
   const lead = (S.leadInSeconds || 0) > 0 ? Math.max(0, sec - start) : 0;
-  save({ startSeconds: sec, leadInSeconds: Math.round(lead * 10) / 10 }, "musicMsg");
+  // Moving the drop moves the end with it, so the outro keeps its length (it used to end seconds after the drop).
+  const end = S.endAtSeconds ? Math.round((S.endAtSeconds + sec - (S.startSeconds || 0)) * 10) / 10 : 0;
+  save({ startSeconds: sec, leadInSeconds: Math.round(lead * 10) / 10, endAtSeconds: end }, "musicMsg");
   $("startRange").value = sec; $("startText").value = fmt(sec); render();
 }
 function setSongStart(sec) {
@@ -436,6 +481,12 @@ function setSongStart(sec) {
 $("startRange").oninput = (e) => setDrop(parseFloat(e.target.value));
 timeInput("startText", setDrop);
 timeInput("songStartText", setSongStart);
+function setEnd(sec) {
+  if (sec && sec <= (S.startSeconds || 0)) { render(); return msg("musicMsg", "The outro has to end after the needle drop", "bad"); }
+  save({ endAtSeconds: sec ? Math.round(sec * 10) / 10 : 0 }, "musicMsg"); render();
+}
+timeInput("endText", setEnd, true);
+$("endClear").onclick = () => setEnd(0);
 document.querySelectorAll("[data-nudge]").forEach((btn) => btn.onclick = () => { setDrop((S.startSeconds || 0) + parseFloat(btn.dataset.nudge)); playFrom(S.startSeconds); });
 $("pauseAtEnd").onchange = (e) => save({ pauseAtEnd: e.target.checked });
 $("autoMusicBy").onchange = (e) => { save({ autoMusicBy: e.target.checked }); preview(); };
@@ -461,6 +512,9 @@ async function loadFiles() {
   const sel = $("file"); sel.innerHTML = `<option value="">(pick a file)</option>` + f.music.map(m => `<option></option>`).join("");
   f.music.forEach((m, i) => { sel.options[i + 1].value = m; sel.options[i + 1].textContent = m; });
   sel.value = S.file || "";
+  $("endImage").innerHTML = `<option value="">(none)</option>`;
+  f.images.forEach((name) => { const o = document.createElement("option"); o.value = o.textContent = name; $("endImage").appendChild(o); });
+  $("endImage").value = S.endImage || "";
   const chips = $("imageChips"); chips.innerHTML = f.images.length ? "" : `<span class="sub">(no images yet)</span>`;
   f.images.forEach((name) => {
     const c = document.createElement("span"); c.className = "chip"; c.textContent = name;
@@ -504,14 +558,18 @@ function fitPreview() {
 addEventListener("resize", fitPreview);
 
 // ---------------- OBS
+function setPill(id, label, ok, idle) {
+  $(id).textContent = `${label}: ${ok ? "connected" : "not connected"}`;
+  $(id).className = "pill " + (ok ? "ok" : idle ? "" : "bad");
+}
 async function withOBS(fn, quiet) {
   const obs = new OBS();
   try {
     await obs.connect(S.obsPort || 4455, S.obsPassword || "");
-    $("obsPill").textContent = "OBS: connected"; $("obsPill").className = "pill ok";
+    setPill("obsPill", "OBS", true);
     return await fn(obs);
   } catch (e) {
-    $("obsPill").textContent = "OBS: not connected"; $("obsPill").className = "pill bad";
+    setPill("obsPill", "OBS", false);
     if (!quiet) msg("obsMsg", e.message, "bad");
   } finally { obs.close(); }
 }
@@ -530,6 +588,12 @@ $("obsReset").onclick = () => withOBS(async (obs) => {
 });
 $("forgetHome").onclick = async () => { S = await api("/api/settings", { mainHome: null }); msg("obsMsg", "Forgot it. The next roll saves the current spot.", "ok"); };
 $("rollBtn").onclick = () => withOBS(async (obs) => {
+  // Already on the Outro scene (say, after the last roll): switching to it again doesn't restart the credits, so reload them.
+  const { currentProgramSceneName: now } = await obs.call("GetCurrentProgramScene");
+  if (now === S.outroScene) {
+    const c = await findCredits(obs, (await obs.call("GetSceneItemList", { sceneName: S.outroScene })).sceneItems);
+    if (c) await obs.call("PressInputPropertiesButton", { inputName: c.item.sourceName, propertyName: "refreshnocache" });
+  }
   await obs.call("SetCurrentProgramScene", { sceneName: S.outroScene });
   msg("obsMsg", "Credits rolling (switched to " + S.outroScene + ")", "ok");
 });
@@ -540,6 +604,7 @@ $("obsPort").oninput = (e) => save({ obsPort: +e.target.value || 4455 }, "obsMsg
 for (const k of ["speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
   $(k).oninput = (e) => save({ [k]: parseFloat(e.target.value) || 0 }, "timingMsg");
 
+$("endImage").onchange = (e) => { save({ endImage: e.target.value }, "timingMsg"); setTimeout(preview, 600); };
 $("theme").onchange = (e) => { save({ theme: e.target.value }, "timingMsg"); setTimeout(() => { preview(); layout(); }, 600); };
 $("accent").oninput = (e) => save({ accent: e.target.value }, "timingMsg");
 $("accent").onchange = () => setTimeout(() => { preview(); layout(); }, 600);
@@ -699,9 +764,24 @@ async function pollRoll() {
       const left = Math.max(0, Math.round((r.endsAt - r.now) / 1000));
       $("rollStatus").textContent = `${r.phase === "start" ? "Starting" : r.phase}, ${fmt(left)} left`;
     }
+    // Problems from the last roll (Spotify didn't start, OBS slide skipped...) stay visible until the next roll.
+    const probs = (r.problems || []).join(" · ");
+    $("rollProblems").hidden = !probs; $("rollProblems").textContent = probs ? "Last roll had a problem: " + probs : "";
   } catch {}
 }
 setInterval(pollRoll, 1000);
+// Header pills follow reality: OBS opening/closing, Spotify app open on this PC.
+async function refreshPills() {
+  if (!checking) withOBS(async () => {}, true);
+  if (S.musicMode !== "spotify") return setPill("spotPill", "Spotify", !!S.spotifyConnected, true);
+  try {
+    const r = await api("/api/spotify/status");
+    setPill("spotPill", "Spotify", r.ok);
+    $("spotPill").title = r.ok ? "Plays on " + r.device : r.error;
+    if (!r.ok && /isn't open/.test(r.error)) $("spotPill").textContent = "Spotify: app closed";
+  } catch { setPill("spotPill", "Spotify", false); }
+}
+setInterval(refreshPills, 15000);
 $("cancelRollBtn").onclick = async () => {
   await api("/api/roll/cancel", {});
   $("rollStatus").textContent = "Cancelling…";
@@ -731,10 +811,18 @@ async function obsChecks() {
   finally { obs.close(); }
   return out;
 }
+let checking = false;
 $("checkBtn").onclick = async () => {
+  if (checking) return; // clicking again while it runs used to list everything twice
+  checking = true; $("checkBtn").disabled = true;
   $("checkBox").hidden = false; $("checkTitle").textContent = "Pre-stream check: running…"; $("checkList").innerHTML = "";
   const [server, obs] = await Promise.all([api("/api/check").then(r => r.checks).catch(e => [{ name: "App", ok: false, detail: e.message }]), obsChecks()]);
+  checking = false; $("checkBtn").disabled = false;
+  $("checkList").innerHTML = "";
   const all = [...obs, ...server], bad = all.filter(c => !c.ok).length;
+  const ok = (name) => { const c = all.find(x => x.name === name); return c ? c.ok : null; };
+  setPill("obsPill", "OBS", ok("OBS connected"));
+  if (ok("Spotify ready") !== null) setPill("spotPill", "Spotify", ok("Spotify ready"));
   $("checkTitle").textContent = bad ? `Pre-stream check: ${bad} to fix` : "Pre-stream check: ready to go live";
   all.forEach((c) => {
     const li = document.createElement("li"); li.className = c.ok ? "" : "bad";
@@ -747,7 +835,7 @@ $("checkBtn").onclick = async () => {
 };
 
 // ---------------- presets
-const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "leadInSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource"];
+const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "leadInSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource", "endAtSeconds", "endImage"];
 function renderPresets() {
   const names = Object.keys(S.presets || {}).sort(), sel = $("presetSel"), keep = sel.value;
   sel.innerHTML = names.length ? "" : "<option value=''>(no presets yet)</option>";
@@ -804,7 +892,7 @@ $("seTest").onclick = async () => {
   S = await api("/api/settings");
   $("creditsText").value = (await api("/api/credits")).text;
   if (S.file) $("filePlayer").src = "/music/" + encodeURIComponent(S.file);
-  render(); await loadFiles(); fitPreview(); preview(); layout(); loadSceneChoices();
+  render(); await loadFiles(); fitPreview(); preview(); layout(); loadSceneChoices(); refreshPills();
   withOBS(async () => {}, true);
 })();
 </script>

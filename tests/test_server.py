@@ -98,6 +98,11 @@ class ServerTest(unittest.TestCase):
         self.post("/api/credits", {"text": "A: B\ntitle: Ready"})
         _, raw = self.get("/api/check")
         self.assertTrue(all(c["ok"] for c in json.loads(raw)["checks"]))
+        self.post("/api/settings", {"endImage": "gone.png"})
+        _, raw = self.get("/api/check")
+        checks = {c["name"]: c for c in json.loads(raw)["checks"]}
+        self.assertFalse(checks["End image"]["ok"])
+        self.post("/api/settings", {"endImage": ""})
 
     def test_roll_status_and_cancel(self):
         # The overlay reports progress; the panel cancels; a new roll clears the cancel.
