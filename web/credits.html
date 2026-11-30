@@ -56,6 +56,8 @@
   .title { font-weight: 700; font-size: 1.5em; text-shadow: 0 .15em .5em rgba(0,0,0,.9); }
   body.purple .title { text-shadow: none; }
   .subtitle { font-weight: 500; opacity: .75; margin-top: .5em; }
+  #endimg { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4;
+             transform: translateY(-100%); visibility: hidden; transition: transform 1.2s cubic-bezier(.2,.7,.2,1); }
   #fadeout { position: fixed; inset: 0; background: #000; opacity: 0; z-index: 5; pointer-events: none; }
   #err { position: fixed; left: 1vh; bottom: 1vh; z-index: 9; font: 1.6vh monospace; color: #f88;
     background: rgba(0,0,0,.7); padding: .4vh .8vh; display: none; white-space: pre; }
@@ -79,6 +81,7 @@
 <div id="fakecam">MAIN SCREEN (preview)</div>
 <div id="backdrop"><div class="sky"></div><canvas id="sparkles"></canvas></div>
 <div id="roll"></div>
+<img id="endimg" alt="">
 <div id="fadeout"></div>
 <div id="help">Drag photos to move · Scroll on a photo to resize · Shift+scroll to tilt · Double-click to reset<span id="saved">saved ✓</span></div>
 <div id="err"></div>
@@ -270,7 +273,7 @@ async function startMusic(s) {
 }
 
 async function stopMusic(s, seconds) {
-  if (NOMUSIC || !s.pauseAtEnd) return;
+  if (NOMUSIC || (!s.pauseAtEnd && !(Number(s.endAtSeconds) > 0))) return; // "Outro ends at" always stops it
   if (s.musicMode === "file") {
     const a = $("audio"), v0 = a.volume, steps = 30;
     for (let i = 1; i <= steps; i++) { a.volume = v0 * (1 - i / steps); await sleep(seconds * 1000 / steps); }
@@ -395,8 +398,13 @@ async function run() {
   const lead = Math.min(Number(s.leadInSeconds) || 0, Number(s.startSeconds) || 0);
   const hold = Number(s.titleHoldSeconds) || 0, fade = Number(s.fadeOutSeconds) || 0;
   const motion = Math.max(stopAt / speed, slideDur);
-  const ends = () => Date.now() + (motion + hold + fade) * 1000;
-  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + motion + hold + fade) * 1000);
+  // After the credits: the end image (if any) shows until "Outro ends at" in the song, then fade to black.
+  const drop = Number(s.startSeconds) || 0, endAt = Number(s.endAtSeconds) || 0;
+  const endImg = s.endImage || "";
+  if (endImg) $("endimg").src = "/images/" + encodeURIComponent(endImg);
+  const afterDrop = Math.max(motion + hold + (endImg && !(endAt > drop) ? hold : 0), endAt > drop ? endAt - drop : 0);
+  const ends = () => Date.now() + (afterDrop + fade) * 1000;
+  report("rolling", "start", Date.now() + ((Number(s.startDelay) || 0) + lead + afterDrop + fade) * 1000);
   watchForCancel(s, slide);
   await sleep((Number(s.startDelay) || 0) * 1000);
   if (cancelled) return;
@@ -405,7 +413,7 @@ async function run() {
   if (cancelled) return;
   report("rolling", "Credits rolling", ends());
 
-  const t0 = performance.now();
+  const t0 = performance.now(), dropWall = Date.now();
   await new Promise((done) => {
     function frame(now) {
       const t = Math.max(0, (now - t0) / 1000);
@@ -423,6 +431,13 @@ async function run() {
   if (cancelled) return;
   report("rolling", "Title", Date.now() + (hold + fade) * 1000);
   await sleep(hold * 1000);
+  if (cancelled) return;
+  if (endImg) {
+    report("rolling", "End image", Date.now() + Math.max(0, dropWall + afterDrop * 1000 - Date.now()) + fade * 1000);
+    const el = $("endimg"); el.style.visibility = "visible"; el.getBoundingClientRect(); el.style.transform = "translateY(0)";
+  }
+  const left = dropWall + afterDrop * 1000 - Date.now(); // waits for "Outro ends at", or one more hold for the end image
+  if (left > 0) await sleep(left);
   if (cancelled) return;
   report("rolling", "Fading out", Date.now() + fade * 1000);
   $("fadeout").style.transition = `opacity ${fade}s linear`;

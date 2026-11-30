@@ -96,6 +96,8 @@ code { font-family: var(--font-outlier); font-size: var(--text-xs); background: 
 .tl-legend { display: flex; gap: var(--space-md); flex-wrap: wrap; }
 .sw { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-xs); vertical-align: -1px; }
 .sw.build { background: var(--color-accent-soft); } .sw.drop { background: var(--color-accent); }
+.tl-end { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.sw.end { background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-md); }
 .checks li { display: flex; gap: var(--space-sm); align-items: baseline; padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule-2); }
 .checks .dot { display: none; }
@@ -186,8 +188,8 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       <label>Selected song</label>
       <div class="track picked" id="picked"></div>
       <label>Song timeline</label>
-      <div class="timeline" aria-hidden="true"><div class="tl-build" id="tlBuild"></div><div class="tl-drop" id="tlDrop"></div></div>
-      <div class="tl-legend sub"><span><i class="sw build"></i>build-up (screen holds still)</span><span><i class="sw drop"></i>needle drop (screen starts sliding)</span></div>
+      <div class="timeline" aria-hidden="true"><div class="tl-build" id="tlBuild"></div><div class="tl-drop" id="tlDrop"></div><div class="tl-end" id="tlEnd" hidden></div></div>
+      <div class="tl-legend sub"><span><i class="sw build"></i>build-up (screen holds still)</span><span><i class="sw drop"></i>needle drop (screen starts sliding)</span><span><i class="sw end"></i>after the outro ends (black)</span></div>
       <div class="grid2">
         <div>
           <label for="songStartText">Song starts at</label>
@@ -198,6 +200,8 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
           <div class="row"><input id="startText" class="time"><button id="testBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>Test the drop</button></div>
         </div>
       </div>
+      <label for="endText">Outro ends at <span class="sub">(fades to black and the music stops; leave empty to end when the credits finish)</span></label>
+      <div class="row"><input id="endText" class="time" placeholder="—"><button id="endClear">Clear</button></div>
       <input type="range" id="startRange" min="0" max="300" step="0.5" value="0" aria-label="Needle drop position">
       <div class="row" style="margin-top:6px">
         <span class="sub" style="flex:0 0 auto">Move the drop:</span>
@@ -288,6 +292,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       <div><label>Text size (px at 1080p)</label><input id="fontSize" type="number" step="2"></div>
       <div><label>Credits style</label><select id="theme"><option value="classic">Classic black</option><option value="purple">Purple glow</option></select></div>
       <div><label>Accent color</label><input id="accent" type="color" style="height:36px;padding:2px"></div>
+      <div class="span2"><label for="endImage">End image <span class="sub">(slides in after the credits and stays until the outro ends; from the <code>images</code> folder)</span></label><select id="endImage"></select></div>
     </div>
     <div class="msg" id="timingMsg"></div>
   </section>
@@ -316,10 +321,11 @@ let saveTimer = null;
 const fmt = (sec) => { sec = Math.max(0, sec || 0); const m = Math.floor(sec / 60), s = sec - m * 60; return m + ":" + (s < 10 ? "0" : "") + (Number.isInteger(s) ? s : s.toFixed(1)); };
 // "1:23", "83" or "83.5". Anything else is NaN.
 const parseTime = (t) => { const m = String(t).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return !m || (m[1] && +m[2] >= 60) ? NaN : (+(m[1] || 0)) * 60 + +m[2]; };
-function timeInput(id, apply) {
+function timeInput(id, apply, emptyOk) {
   $(id).inputMode = "decimal";
   $(id).oninput = (e) => e.target.toggleAttribute("aria-invalid", e.target.value.trim() !== "" && isNaN(parseTime(e.target.value)));
   $(id).onchange = (e) => {
+    if (emptyOk && !e.target.value.trim()) { e.target.removeAttribute("aria-invalid"); return apply(0); }
     const sec = parseTime(e.target.value);
     if (isNaN(sec)) return msg("musicMsg", "Use minutes:seconds like 1:23, or just seconds like 83", "bad");
     e.target.removeAttribute("aria-invalid"); apply(sec);
@@ -375,10 +381,14 @@ function render() {
   if (document.activeElement !== $("songStartText")) $("songStartText").value = fmt(drop - lead);
   $("tlBuild").style.left = ((drop - lead) / dur * 100) + "%"; $("tlBuild").style.width = (lead / dur * 100) + "%";
   $("tlDrop").style.left = (drop / dur * 100) + "%";
+  const end = S.endAtSeconds || 0;
+  $("tlEnd").hidden = !end; $("tlEnd").style.left = (Math.min(end, dur) / dur * 100) + "%";
+  if (document.activeElement !== $("endText")) $("endText").value = end ? fmt(end) : "";
   $("leadHint").textContent = lead ? `${fmt(lead)} of build-up, then the drop hits as the screen starts sliding.` : "No build-up: the screen slides as soon as the music starts. Set Song starts at earlier to add one.";
   $("sePill").textContent = S.seConnected ? "saved" : "not set"; $("sePill").className = "pill " + (S.seConnected ? "ok" : "");
   if (document.activeElement !== $("fallbackHours")) $("fallbackHours").value = S.fallbackHours ?? 6;
   $("volume").value = S.volume ?? 100;
+  $("endImage").value = S.endImage || "";
   $("theme").value = S.theme || "classic"; $("accent").value = S.accent || "#b388ff";
   for (const k of ["outroScene", "mainSource", "obsPort", "obsPassword", "speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
     if (document.activeElement !== $(k)) $(k).value = S[k] ?? "";
@@ -436,6 +446,12 @@ function setSongStart(sec) {
 $("startRange").oninput = (e) => setDrop(parseFloat(e.target.value));
 timeInput("startText", setDrop);
 timeInput("songStartText", setSongStart);
+function setEnd(sec) {
+  if (sec && sec <= (S.startSeconds || 0)) { render(); return msg("musicMsg", "The outro has to end after the needle drop", "bad"); }
+  save({ endAtSeconds: sec ? Math.round(sec * 10) / 10 : 0 }, "musicMsg"); render();
+}
+timeInput("endText", setEnd, true);
+$("endClear").onclick = () => setEnd(0);
 document.querySelectorAll("[data-nudge]").forEach((btn) => btn.onclick = () => { setDrop((S.startSeconds || 0) + parseFloat(btn.dataset.nudge)); playFrom(S.startSeconds); });
 $("pauseAtEnd").onchange = (e) => save({ pauseAtEnd: e.target.checked });
 $("autoMusicBy").onchange = (e) => { save({ autoMusicBy: e.target.checked }); preview(); };
@@ -461,6 +477,9 @@ async function loadFiles() {
   const sel = $("file"); sel.innerHTML = `<option value="">(pick a file)</option>` + f.music.map(m => `<option></option>`).join("");
   f.music.forEach((m, i) => { sel.options[i + 1].value = m; sel.options[i + 1].textContent = m; });
   sel.value = S.file || "";
+  $("endImage").innerHTML = `<option value="">(none)</option>`;
+  f.images.forEach((name) => { const o = document.createElement("option"); o.value = o.textContent = name; $("endImage").appendChild(o); });
+  $("endImage").value = S.endImage || "";
   const chips = $("imageChips"); chips.innerHTML = f.images.length ? "" : `<span class="sub">(no images yet)</span>`;
   f.images.forEach((name) => {
     const c = document.createElement("span"); c.className = "chip"; c.textContent = name;
@@ -540,6 +559,7 @@ $("obsPort").oninput = (e) => save({ obsPort: +e.target.value || 4455 }, "obsMsg
 for (const k of ["speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
   $(k).oninput = (e) => save({ [k]: parseFloat(e.target.value) || 0 }, "timingMsg");
 
+$("endImage").onchange = (e) => { save({ endImage: e.target.value }, "timingMsg"); setTimeout(preview, 600); };
 $("theme").onchange = (e) => { save({ theme: e.target.value }, "timingMsg"); setTimeout(() => { preview(); layout(); }, 600); };
 $("accent").oninput = (e) => save({ accent: e.target.value }, "timingMsg");
 $("accent").onchange = () => setTimeout(() => { preview(); layout(); }, 600);
@@ -747,7 +767,7 @@ $("checkBtn").onclick = async () => {
 };
 
 // ---------------- presets
-const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "leadInSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource"];
+const PRESET_KEYS = ["musicMode", "track", "file", "startSeconds", "leadInSeconds", "volume", "pauseAtEnd", "imageLayout", "mainSource", "endAtSeconds", "endImage"];
 function renderPresets() {
   const names = Object.keys(S.presets || {}).sort(), sel = $("presetSel"), keep = sel.value;
   sel.innerHTML = names.length ? "" : "<option value=''>(no presets yet)</option>";
