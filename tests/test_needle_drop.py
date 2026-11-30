@@ -18,6 +18,9 @@ class FakeSpotify:
 
     def __call__(self, method, path, data=None):
         self.calls.append((method, path))
+        if path == "/me/player/devices":
+            return 200, {"devices": [{"id": "echo", "type": "Speaker", "is_active": True, "volume_percent": 30},
+                                     {"id": "pc", "name": "OTHER-PC", "type": "Computer", "volume_percent": self.volume}]}
         if path.startswith("/me/player/play"):
             self.progress = 0
         elif path.startswith("/me/player/seek"):
@@ -40,7 +43,7 @@ class NeedleDropTest(unittest.TestCase):
 
     def test_seeks_when_spotify_ignores_start(self):
         fake = self.run_play(106500, FakeSpotify())
-        self.assertIn(("PUT", "/me/player/seek?position_ms=106500"), fake.calls)
+        self.assertIn(("PUT", "/me/player/seek?position_ms=106500&device_id=pc"), fake.calls)
         self.assertEqual(fake.progress, 106500)
 
     def test_waits_for_new_track_before_seeking(self):
@@ -71,6 +74,30 @@ class NeedleDropTest(unittest.TestCase):
         # The overlay uses this to hold the slide until the needle drop.
         with mock.patch.object(cs, "spotify", FakeSpotify()), mock.patch.object(cs.time, "sleep"):
             self.assertEqual(cs.spotify_play(URI, 96500), 96500)
+
+    def test_plays_on_this_pc_not_the_active_speaker(self):
+        fake = self.run_play(106500, FakeSpotify())
+        sent = [c[1] for c in fake.calls if c[0] == "PUT"]
+        self.assertTrue(sent and all(p.endswith("device_id=pc") for p in sent), sent)
+
+    def test_prefers_the_pc_named_like_this_computer(self):
+        fake = FakeSpotify()
+        real = fake.__call__
+        def two_pcs(method, path, data=None):
+            if path == "/me/player/devices":
+                return 200, {"devices": [{"id": "pc", "name": "OTHER-PC", "type": "Computer"},
+                                         {"id": "me", "name": cs.socket.gethostname().upper(), "type": "Computer"}]}
+            return real(method, path, data)
+        with mock.patch.object(cs, "spotify", two_pcs):
+            self.assertEqual(cs.this_pc_device()["id"], "me")
+
+    def test_clear_error_when_spotify_closed_on_pc(self):
+        def only_speaker(method, path, data=None):
+            return 200, {"devices": [{"id": "echo", "type": "Speaker", "is_active": True}]}
+        with mock.patch.object(cs, "spotify", only_speaker):
+            with self.assertRaises(cs.SpotifyError) as e:
+                cs.spotify_play(URI, 106500)
+        self.assertIn("isn't open on this PC", e.exception.message)
 
     def test_no_seek_near_start(self):
         fake = self.run_play(500, FakeSpotify())

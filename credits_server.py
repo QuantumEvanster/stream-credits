@@ -13,6 +13,7 @@ import json
 import mimetypes
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -197,8 +198,18 @@ def spotify(method, path, data=None):
                  headers={"Authorization": "Bearer " + token})
 
 
+def this_pc_device():
+    """The Spotify app on this PC, so the outro never plays on a speaker or phone that happens to be active."""
+    _, dev = spotify("GET", "/me/player/devices")
+    pcs = [d for d in (dev or {}).get("devices", []) if d.get("type") == "Computer"]
+    if not pcs:
+        raise SpotifyError(404, "Spotify isn't open on this PC. Open the Spotify app here, then try again.")
+    host = socket.gethostname().lower()
+    return next((d for d in pcs if (d.get("name") or "").lower() == host), pcs[0])
+
+
 def spotify_play(uri, start_ms):
-    """Start a track at a position. Picks a device if none is active.
+    """Start a track at a position on this PC's Spotify app.
 
     Spotify often ignores position_ms when a new track starts, so after
     starting we watch the player and seek to the needle drop ourselves.
@@ -206,22 +217,21 @@ def spotify_play(uri, start_ms):
     never hear the intro. Returns where the song is now (ms), or None.
     """
     start_ms = int(max(0, start_ms))
-    volume = None
-    if start_ms >= 1500:
+    device = this_pc_device()
+    on = "&device_id=" + urllib.parse.quote(device["id"])
+    volume = device.get("volume_percent") if start_ms >= 1500 else None
+    if volume:
         try:
-            _, st = spotify("GET", "/me/player")
-            volume = ((st or {}).get("device") or {}).get("volume_percent")
-            if volume:
-                spotify("PUT", "/me/player/volume?volume_percent=0")
+            spotify("PUT", "/me/player/volume?volume_percent=0" + on)
         except SpotifyError:
             volume = None  # some devices don't allow volume control; just skip the mute
     try:
-        _play_and_seek(uri, start_ms)
+        _play_and_seek(uri, start_ms, on)
     finally:
         if volume:
             for v in (20, 40, 60, 80, 100):
                 try:
-                    spotify("PUT", f"/me/player/volume?volume_percent={round(volume * v / 100)}")
+                    spotify("PUT", f"/me/player/volume?volume_percent={round(volume * v / 100)}" + on)
                 except SpotifyError:
                     break
                 time.sleep(0.15)
@@ -232,21 +242,9 @@ def spotify_play(uri, start_ms):
         return None
 
 
-def _play_and_seek(uri, start_ms):
+def _play_and_seek(uri, start_ms, device_q):
     body = {"uris": [uri], "position_ms": start_ms}
-    device_q = ""
-    try:
-        spotify("PUT", "/me/player/play", body)
-    except SpotifyError as e:
-        if e.status != 404:  # 404 = no active device
-            raise
-        _, dev = spotify("GET", "/me/player/devices")
-        devices = dev.get("devices", [])
-        if not devices:
-            raise SpotifyError(404, "No Spotify device found. Open the Spotify app on this PC and play anything once.")
-        pick = next((d for d in devices if d.get("type") == "Computer"), devices[0])
-        device_q = "&device_id=" + urllib.parse.quote(pick["id"])
-        spotify("PUT", "/me/player/play?" + device_q.lstrip("&"), body)
+    spotify("PUT", "/me/player/play?" + device_q.lstrip("&"), body)
     if start_ms < 1500:
         return
     seek = f"/me/player/seek?position_ms={start_ms}{device_q}"
@@ -359,9 +357,7 @@ def prestream_check():
         track = s.get("track") or {}
         add("Song picked", track.get("uri"), track.get("name") or "Pick a song in Music")
         try:
-            _, dev = spotify("GET", "/me/player/devices")
-            names = [d.get("name") for d in dev.get("devices", [])]
-            add("Spotify ready", names, ", ".join(names) or "Open the Spotify app on this PC and play anything once")
+            add("Spotify ready", True, "Plays on " + this_pc_device().get("name", "this PC"))
         except SpotifyError as e:
             add("Spotify ready", False, e.message)
     elif mode == "file":
