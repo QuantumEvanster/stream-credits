@@ -85,12 +85,11 @@ details summary { cursor: pointer; color: var(--color-muted); font-size: var(--t
 code { font-family: var(--font-outlier); font-size: var(--text-xs); background: var(--color-paper-3); padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule); }
 .span2 { grid-column: 1 / -1; }
 [hidden] { display: none !important; }
-.fold-btn { all: unset; display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); width: 100%; cursor: pointer; }
-.fold-btn::after { content: "Show"; font-size: var(--text-sm); font-weight: 400; color: var(--color-muted); }
-.fold-btn[aria-expanded="true"]::after { content: "Hide"; }
-.fold-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-section[data-fold] h2 { margin: 0; }
-section[data-fold][data-open] h2 { margin-bottom: var(--space-md); }
+.tabs { flex-basis: 100%; display: flex; gap: var(--space-2xs); overflow-x: auto; margin: var(--space-xs) calc(-1 * var(--space-lg)) calc(-1 * var(--space-sm)); padding: 0 var(--space-lg); }
+.tabs button { all: unset; cursor: pointer; white-space: nowrap; padding: var(--space-xs) var(--space-sm); color: var(--color-muted); border-bottom: 2px solid transparent; transition: color var(--dur-micro) var(--ease-out); }
+.tabs button:hover { color: var(--color-ink); }
+.tabs button[aria-selected="true"] { color: var(--color-ink); border-bottom-color: var(--color-accent); }
+.tabs button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .timeline { position: relative; height: 12px; background: var(--color-rule-2); margin: var(--space-2xs) 0 var(--space-xs); overflow: hidden; }
 .tl-build { position: absolute; top: 0; bottom: 0; background: var(--color-accent-soft); }
 .tl-drop { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--color-accent); }
@@ -117,6 +116,13 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   <button class="big" id="cancelRollBtn" hidden>Cancel roll</button>
   <button class="big" id="checkBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Pre-stream check</button>
   <button class="primary big" id="rollBtn" title="Switches OBS to your Outro scene"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>Roll credits</button>
+  <nav class="tabs" role="tablist" aria-label="Panel pages">
+    <button role="tab" data-tab="main">Main</button>
+    <button role="tab" data-tab="photos">Photo layout</button>
+    <button role="tab" data-tab="obs">OBS</button>
+    <button role="tab" data-tab="look">Look and timing</button>
+    <button role="tab" data-tab="auto">Auto credits</button>
+  </nav>
 </header>
 
 <main>
@@ -243,7 +249,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- PHOTO LAYOUT -->
-  <section class="span2" data-fold="photos">
+  <section class="span2" data-tab="photos">
     <h2>Photo layout</h2>
     <div class="sub">Drag photos to move them. Scroll on a photo to resize, Shift+scroll to tilt, double-click to reset. Saves automatically. Scroll inside the box to reach other sections.</div>
     <div class="row" style="margin-top:8px"><button id="layoutReload"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Reload editor</button><button id="layoutReset">Reset all photos</button><span></span></div>
@@ -251,7 +257,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- OBS -->
-  <section data-fold="obs">
+  <section class="span2" data-tab="obs">
     <h2>OBS</h2>
     <div class="grid2">
       <div><label for="outroScene">Outro scene</label><select id="outroScene"></select></div>
@@ -271,7 +277,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- TIMING -->
-  <section data-fold="look">
+  <section class="span2" data-tab="look">
     <h2>Look and timing</h2>
     <div class="grid2">
       <div><label>Credits speed (px per sec)</label><input id="speed" type="number" step="5"></div>
@@ -287,7 +293,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   </section>
 
   <!-- AUTO CREDITS -->
-  <section class="span2" data-fold="auto">
+  <section class="span2" data-tab="auto">
     <h2>Auto credits (StreamElements)</h2>
     <div class="sub">Lines like <code>auto: follows</code> become the names from this stream’s StreamElements activity feed. While you’re live, it uses everything since the stream started; otherwise the last few hours.</div>
     <div class="grid2">
@@ -628,23 +634,24 @@ $("obsFix").onclick = () => withOBS(async (obs) => {
 });
 $("obsScenesRefresh").onclick = loadSceneChoices;
 
-// ---------------- set-once sections fold away (closed until you open them; remembered)
-document.querySelectorAll("section[data-fold]").forEach((sec) => {
-  const h2 = sec.querySelector("h2"), key = "sc-fold-" + sec.dataset.fold;
-  const btn = document.createElement("button");
-  btn.className = "fold-btn"; btn.type = "button";
-  btn.append(...h2.childNodes); h2.appendChild(btn);
-  const set = (open) => {
-    btn.setAttribute("aria-expanded", open);
-    sec.toggleAttribute("data-open", open);
-    [...sec.children].forEach((el) => { if (el !== h2) el.hidden = !open; });
-    if (open && sec.dataset.fold === "photos") { fitPreview(); layout(); }
-    try { localStorage.setItem(key, open ? "1" : ""); } catch {}
+// ---------------- tabs: Main has the everyday controls, the set-once stuff gets its own page (last one remembered)
+const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+function showTab(name) {
+  tabs.forEach((t) => { const on = t.dataset.tab === name; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; });
+  document.querySelectorAll("main > section:not(#checkBox)").forEach((sec) => { sec.hidden = (sec.dataset.tab || "main") !== name; });
+  if (name === "photos") { fitPreview(); layout(); }
+  if (name === "main") fitPreview();
+  try { localStorage.setItem("sc-tab", name); } catch {}
+}
+tabs.forEach((t, i) => {
+  t.onclick = () => showTab(t.dataset.tab);
+  t.onkeydown = (e) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); showTab(n.dataset.tab); }
   };
-  let open = false; try { open = localStorage.getItem(key) === "1"; } catch {}
-  btn.onclick = () => set(btn.getAttribute("aria-expanded") !== "true");
-  set(open);
 });
+let startTab = "main"; try { startTab = localStorage.getItem("sc-tab") || "main"; } catch {}
+showTab(tabs.some((t) => t.dataset.tab === startTab) ? startTab : "main");
 
 // ---------------- credits undo
 async function loadHistory() {
