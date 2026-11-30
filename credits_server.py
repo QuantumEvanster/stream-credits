@@ -298,7 +298,8 @@ def streamelements_credits(since_ms):
         if e.status == 401:  # the JWT was copied wrong or StreamElements reset it
             raise SpotifyError(401, "StreamElements didn't accept your JWT. Copy a fresh one (Channels page, Show secrets) and paste it again.")
         raise
-    query = [("after", int(since_ms)), ("before", int(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
+    iso = lambda ms: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))  # StreamElements only takes ISO dates now
+    query = [("after", iso(since_ms)), ("before", iso(time.time() * 1000)), ("limit", 500), ("origin", "feed")]
     query += [("types", t) for t in SE_LISTS]
     _, acts = _http("GET", f"{SE_API}/activities/{me['_id']}?{urllib.parse.urlencode(query)}", headers=headers)
     if isinstance(acts, dict):
