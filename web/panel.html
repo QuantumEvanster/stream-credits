@@ -579,7 +579,7 @@ async function loadSceneChoices() {
   out.value = cur;
 }
 
-// Make the Outro scene right: chosen main screen fitted and shown, other scenes hidden, credits sized to the canvas, on top.
+// Make the Outro scene right: chosen main screen fitted and shown, everything else hidden, credits sized to the canvas, on top.
 async function setupOutro(obs, mainName) {
   const scene = S.outroScene || "Outro";
   const { baseWidth: W, baseHeight: H } = await obs.call("GetVideoSettings");
@@ -594,15 +594,6 @@ async function setupOutro(obs, mainName) {
     await obs.call("CreateSceneItem", { sceneName: scene, sourceName: mainName });
     items = await list();
   }
-  for (const i of items) {
-    if (i.sourceName === mainName) {
-      await obs.call("SetSceneItemEnabled", { sceneName: scene, sceneItemId: i.sceneItemId, sceneItemEnabled: true });
-      await obs.call("SetSceneItemTransform", { sceneName: scene, sceneItemId: i.sceneItemId, sceneItemTransform: fit });
-    } else if (i.sourceType === "OBS_SOURCE_TYPE_SCENE") {
-      await obs.call("SetSceneItemEnabled", { sceneName: scene, sceneItemId: i.sceneItemId, sceneItemEnabled: false });
-    }
-  }
-
   const want = { width: W, height: H, restart_when_active: true, reroute_audio: true };
   let credits = await findCredits(obs, items);
   if (!credits) {
@@ -614,6 +605,13 @@ async function setupOutro(obs, mainName) {
     await obs.call("SetInputSettings", { inputName: credits.item.sourceName, inputSettings: want, overlay: true });
   }
   const id = credits.item.sceneItemId;
+  // Only the main screen and the credits show; anything else (like an old main screen) would sit on top and not slide.
+  for (const i of items) {
+    if (i.sceneItemId === id) continue;
+    const isMain = i.sourceName === mainName;
+    await obs.call("SetSceneItemEnabled", { sceneName: scene, sceneItemId: i.sceneItemId, sceneItemEnabled: isMain });
+    if (isMain) await obs.call("SetSceneItemTransform", { sceneName: scene, sceneItemId: i.sceneItemId, sceneItemTransform: fit });
+  }
   await obs.call("SetSceneItemTransform", { sceneName: scene, sceneItemId: id, sceneItemTransform: fit });
   await obs.call("SetSceneItemIndex", { sceneName: scene, sceneItemId: id, sceneItemIndex: items.length - 1 }); // top of the list
   S = await api("/api/settings", { outroScene: scene, mainSource: mainName, mainHome: null });
