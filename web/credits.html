@@ -373,7 +373,7 @@ async function run() {
     catch (e) { showErr("Auto credits: " + e.message); }
     text = expandAuto(text, feed, PREVIEW || EDIT);
   }
-  const credits = parseCredits(text);
+  const credits = parseCredits(fillMusicBy(text, s));
   const titleWrap = build(credits, s);
   if (EDIT) { document.body.classList.add("edit"); await waitForImages(); setupEditor(); return; }
 

@@ -71,6 +71,7 @@ button.big { padding: var(--space-xs) var(--space-lg); }
 .sub { color: var(--color-muted); font-size: var(--text-sm); }
 .picked { background: var(--color-paper-2); border-bottom-color: var(--color-rule); padding: var(--space-sm); cursor: default; }
 input[type=range] { padding: 0; border: 0; min-height: 24px; background: transparent; accent-color: var(--color-accent); }
+input[aria-invalid] { border-color: var(--color-bad) !important; outline-color: var(--color-bad); }
 .time { font-family: var(--font-outlier); font-variant-numeric: tabular-nums; font-size: var(--text-lg); min-width: 88px; text-align: center; flex: 0 0 auto !important; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); }
 .chip { font-size: var(--text-sm); padding: var(--space-2xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule); cursor: pointer; transition: border-color var(--dur-micro) var(--ease-out); }
@@ -200,6 +201,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
       </div>
       <div class="sub" id="leadHint" style="margin-top:6px"></div>
       <label><input type="checkbox" id="pauseAtEnd" style="width:auto"> Stop the music when the credits finish</label>
+      <label><input type="checkbox" id="autoMusicBy" style="width:auto"> Fill in the <code>Music by:</code> credit with this song</label>
       <div id="volRow" style="display:none"><label>Volume</label><input type="range" id="volume" min="0" max="100"></div>
     </div>
     <div class="msg" id="musicMsg"></div>
@@ -252,7 +254,7 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   <section data-fold="obs">
     <h2>OBS</h2>
     <div class="grid2">
-      <div><label>Outro scene name</label><input id="outroScene"></div>
+      <div><label for="outroScene">Outro scene</label><select id="outroScene"></select></div>
       <div><label for="mainSource">Main screen (slides down)</label><div class="row"><select id="mainSource"></select><button id="obsScenesRefresh" aria-label="Reload OBS scene list" title="Reload OBS scene list"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button></div></div>
       <div><label>WebSocket port</label><input id="obsPort" type="number"></div>
       <div><label>WebSocket password</label><input id="obsPassword" type="password"></div>
@@ -306,7 +308,18 @@ let S = {};               // settings
 let saveTimer = null;
 
 const fmt = (sec) => { sec = Math.max(0, sec || 0); const m = Math.floor(sec / 60), s = sec - m * 60; return m + ":" + (s < 10 ? "0" : "") + (Number.isInteger(s) ? s : s.toFixed(1)); };
-const parseTime = (t) => { t = String(t).trim(); if (t.includes(":")) { const [m, s] = t.split(":"); return (parseFloat(m) || 0) * 60 + (parseFloat(s) || 0); } return parseFloat(t) || 0; };
+// "1:23", "83" or "83.5". Anything else is NaN.
+const parseTime = (t) => { const m = String(t).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); return !m || (m[1] && +m[2] >= 60) ? NaN : (+(m[1] || 0)) * 60 + +m[2]; };
+function timeInput(id, apply) {
+  $(id).inputMode = "decimal";
+  $(id).oninput = (e) => e.target.toggleAttribute("aria-invalid", e.target.value.trim() !== "" && isNaN(parseTime(e.target.value)));
+  $(id).onchange = (e) => {
+    const sec = parseTime(e.target.value);
+    if (isNaN(sec)) return msg("musicMsg", "Use minutes:seconds like 1:23, or just seconds like 83", "bad");
+    e.target.removeAttribute("aria-invalid"); apply(sec);
+  };
+  $(id).onblur = () => { if ($(id).hasAttribute("aria-invalid")) { $(id).removeAttribute("aria-invalid"); render(); } };
+}
 const msg = (id, text, kind = "") => { const e = $(id); e.textContent = text; e.className = "msg " + kind; };
 
 async function api(path, body) {
@@ -350,6 +363,7 @@ function render() {
     if (document.activeElement !== $("startText")) $("startText").value = fmt(S.startSeconds || 0);
   }
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
+  $("autoMusicBy").checked = S.autoMusicBy !== false;
   renderPresets();
   const drop = S.startSeconds || 0, lead = Math.min(S.leadInSeconds || 0, drop), dur = parseFloat($("startRange").max) || 300;
   if (document.activeElement !== $("songStartText")) $("songStartText").value = fmt(drop - lead);
@@ -414,10 +428,11 @@ function setSongStart(sec) {
   save({ leadInSeconds: lead }, "musicMsg"); render();
 }
 $("startRange").oninput = (e) => setDrop(parseFloat(e.target.value));
-$("startText").onchange = (e) => setDrop(parseTime(e.target.value));
-$("songStartText").onchange = (e) => setSongStart(parseTime(e.target.value));
+timeInput("startText", setDrop);
+timeInput("songStartText", setSongStart);
 document.querySelectorAll("[data-nudge]").forEach((btn) => btn.onclick = () => { setDrop((S.startSeconds || 0) + parseFloat(btn.dataset.nudge)); playFrom(S.startSeconds); });
 $("pauseAtEnd").onchange = (e) => save({ pauseAtEnd: e.target.checked });
+$("autoMusicBy").onchange = (e) => { save({ autoMusicBy: e.target.checked }); preview(); };
 $("volume").oninput = (e) => { save({ volume: +e.target.value }); $("filePlayer").volume = e.target.value / 100; };
 
 async function playFrom(sec) {
@@ -513,7 +528,8 @@ $("rollBtn").onclick = () => withOBS(async (obs) => {
   msg("obsMsg", "Credits rolling (switched to " + S.outroScene + ")", "ok");
 });
 
-for (const k of ["outroScene", "obsPassword"]) $(k).oninput = (e) => save({ [k]: e.target.value }, "obsMsg");
+$("obsPassword").oninput = (e) => save({ obsPassword: e.target.value }, "obsMsg");
+$("outroScene").onchange = async (e) => { await save({ outroScene: e.target.value, mainHome: null }, "obsMsg"); loadSceneChoices(); };
 $("obsPort").oninput = (e) => save({ obsPort: +e.target.value || 4455 }, "obsMsg");
 for (const k of ["speed", "slideSeconds", "startDelay", "titleHoldSeconds", "fadeOutSeconds", "fontSize"])
   $(k).oninput = (e) => save({ [k]: parseFloat(e.target.value) || 0 }, "timingMsg");
@@ -537,8 +553,10 @@ async function findCredits(obs, items) {
 
 async function loadSceneChoices() {
   const sel = $("mainSource");
+  let all = [];
   const names = await withOBS(async (obs) => {
     const { scenes } = await obs.call("GetSceneList");
+    all = scenes.map(sc => sc.sceneName).reverse();
     const list = scenes.map(sc => sc.sceneName).reverse().filter(n => n !== S.outroScene); // same order as OBS shows them
     try {
       const { sceneItems } = await obs.call("GetSceneItemList", { sceneName: S.outroScene });
@@ -550,6 +568,15 @@ async function loadSceneChoices() {
   sel.innerHTML = "";
   names.forEach((n) => { const o = document.createElement("option"); o.value = o.textContent = n; sel.appendChild(o); });
   sel.value = S.mainSource || "";
+  // Outro scene: only real OBS scenes, plus the saved one (Fix OBS setup creates it if it's missing).
+  const out = $("outroScene"), cur = S.outroScene || "Outro";
+  out.innerHTML = "";
+  [...new Set([cur, ...all])].forEach((n) => {
+    const o = document.createElement("option"); o.value = n;
+    o.textContent = all.length && !all.includes(n) ? `${n} (not in OBS yet, click Fix OBS setup)` : n;
+    out.appendChild(o);
+  });
+  out.value = cur;
 }
 
 // Make the Outro scene right: chosen main screen fitted and shown, other scenes hidden, credits sized to the canvas, on top.
