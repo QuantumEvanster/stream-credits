@@ -98,6 +98,8 @@ code { font-family: var(--font-outlier); font-size: var(--text-xs); background: 
 .sw.build { background: var(--color-accent-soft); } .sw.drop { background: var(--color-accent); }
 .tl-end { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
 .sw.end { background: repeating-linear-gradient(45deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2xs) var(--space-md); margin: 0; }
+.summary dt { color: var(--color-muted); } .summary dd { margin: 0; } .summary .warn { color: var(--color-bad); }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-md); }
 .checks li { display: flex; gap: var(--space-sm); align-items: baseline; padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule-2); }
 .checks .dot { display: none; }
@@ -132,6 +134,13 @@ input[type=checkbox] { accent-color: var(--color-accent); width: 16px; height: 1
   <section class="span2" id="checkBox" hidden>
     <h2 id="checkTitle">Pre-stream check</h2>
     <ul id="checkList" class="checks"></ul>
+  </section>
+
+  <!-- WHAT'S SAVED: read back from settings.json, so after an update or restart you can see nothing was lost -->
+  <section class="span2" id="summaryBox">
+    <h2>Your outro</h2>
+    <dl class="summary" id="summary"></dl>
+    <div style="margin-top:var(--space-xs)"><span class="pill ok" id="savedPill">saved</span></div>
   </section>
 
   <!-- PRESETS -->
@@ -330,6 +339,7 @@ function timeInput(id, apply, emptyOk) {
     const sec = parseTime(e.target.value);
     if (isNaN(sec)) return msg("musicMsg", "Use minutes:seconds like 1:23, or just seconds like 83", "bad");
     e.target.removeAttribute("aria-invalid"); apply(sec);
+    e.target.value = fmt(sec); // "5" shows as 0:05 right away, so you can see how it was read
   };
   $(id).onblur = () => { if ($(id).hasAttribute("aria-invalid")) { $(id).removeAttribute("aria-invalid"); render(); } };
 }
@@ -342,13 +352,34 @@ async function api(path, body) {
   return data;
 }
 let pending = {};
+let savedAt = null;
+function renderSummary() {
+  const t = S.musicMode === "spotify" ? S.track : null, drop = S.startSeconds || 0, lead = Math.min(S.leadInSeconds || 0, drop), end = S.endAtSeconds || 0;
+  const song = S.musicMode === "none" ? "No music" : S.musicMode === "file" ? (S.file || "No file picked") : (t ? `${t.name}, ${t.artists}` : "No song picked");
+  const rows = [
+    ["Song", song, S.musicMode !== "none" && !(t || S.file)],
+    ["Timing", S.musicMode === "none" ? "—" : `starts ${fmt(drop - lead)}, drop ${fmt(drop)}` + (lead ? ` (${fmt(lead)} build-up)` : "") +
+      (end > drop ? `, ends ${fmt(end)} (${fmt(end - drop)} after the drop)` : ", ends when the credits finish")],
+    ["End image", S.endImage ? S.endImage : "None, goes straight to black"],
+    ["OBS", `${S.mainSource || "?"} slides down in ${S.outroScene || "Outro"}`],
+    ["Look", `speed ${S.speed ?? 95}, title hold ${S.titleHoldSeconds ?? 5}s, fade ${S.fadeOutSeconds ?? 2}s, ${S.theme === "purple" ? "purple glow" : "classic black"}`],
+  ];
+  $("summary").innerHTML = "";
+  rows.forEach(([k, v, bad]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v; if (bad) dd.className = "warn";
+    $("summary").append(dt, dd);
+  });
+  $("savedPill").className = "pill ok";
+  $("savedPill").textContent = savedAt ? `saved ${savedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "loaded from your saved settings";
+}
 function save(patch, msgId) {
   Object.assign(S, patch); Object.assign(pending, patch);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     const p = pending; pending = {};
-    try { S = await api("/api/settings", p); if (msgId) msg(msgId, "Saved", "ok"); render(); }
-    catch (e) { if (msgId) msg(msgId, e.message, "bad"); }
+    try { S = await api("/api/settings", p); if (msgId) msg(msgId, "Saved", "ok"); savedAt = new Date(); render(); }
+    catch (e) { if (msgId) msg(msgId, e.message, "bad"); $("savedPill").textContent = "not saved: " + e.message; $("savedPill").className = "pill bad"; }
   }, 350);
 }
 
@@ -373,6 +404,7 @@ function render() {
     $("startRange").value = S.startSeconds || 0;
     if (document.activeElement !== $("startText")) $("startText").value = fmt(S.startSeconds || 0);
   }
+  renderSummary();
   $("pauseAtEnd").checked = !!S.pauseAtEnd;
   $("autoMusicBy").checked = S.autoMusicBy !== false;
   renderPresets();
